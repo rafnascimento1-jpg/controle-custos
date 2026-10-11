@@ -122,18 +122,24 @@ hr {
 
 # ======================= GOOGLE DRIVE =======================
 def autenticar_drive():
+    from google.oauth2.credentials import Credentials
+
     # ========== MODO NUVEM (Streamlit Cloud) ==========
-    # Se existir a secret gcp_service_account, usa Service Account
-    if "gcp_service_account" in st.secrets:
-        from google.oauth2 import service_account
-        creds_info = dict(st.secrets["gcp_service_account"])
-        creds = service_account.Credentials.from_service_account_info(
-            creds_info, scopes=SCOPES
+    if "google_oauth" in st.secrets:
+        creds_info = dict(st.secrets["google_oauth"])
+        creds = Credentials(
+            token=creds_info.get("token"),
+            refresh_token=creds_info["refresh_token"],
+            token_uri=creds_info.get("token_uri", "https://oauth2.googleapis.com/token"),
+            client_id=creds_info["client_id"],
+            client_secret=creds_info["client_secret"],
+            scopes=SCOPES,
         )
+        if creds.expired and creds.refresh_token:
+            creds.refresh(Request())
         return build('drive', 'v3', credentials=creds)
 
     # ========== MODO LOCAL (seu computador) ==========
-    # Fallback: continua com OAuth como antes
     creds = None
     if os.path.exists('token.json'):
         creds = Credentials.from_authorized_user_file('token.json', SCOPES)
@@ -146,8 +152,6 @@ def autenticar_drive():
         with open('token.json', 'w') as token:
             token.write(creds.to_json())
     return build('drive', 'v3', credentials=creds)
-
-
 def buscar_arquivo_drive(service):
     resultado = service.files().list(
         q=f"name='{ARQUIVO_DRIVE}' and trashed=false",
@@ -207,7 +211,6 @@ def dados_iniciais():
         "financiamentos": [],
         "metas": {},
     }
-
 
 # ======================= HELPERS =======================
 def fmt_moeda(v):
