@@ -1194,12 +1194,38 @@ def render_relatorios():
 
     desp = df_f[df_f["tipo"] == "despesa"]["valor"].sum()
     rec = df_f[df_f["tipo"] == "receita"]["valor"].sum()
+
+    # 💰 Renda: soma todos os meses de referência presentes no filtro
+    meses_no_filtro = set(df_f.apply(mes_ref_de, axis=1).dropna().unique())
+    if not meses_no_filtro:
+        # fallback: usa o mês global quando o filtro está vazio
+        meses_no_filtro = {st.session_state.mes_referencia_global}
+
+    renda_j = sum(get_renda(dados, m, "Jeany") for m in meses_no_filtro)
+    renda_r = sum(get_renda(dados, m, "Rafael") for m in meses_no_filtro)
+    renda = renda_j + renda_r
+
+    # Se filtrou por pessoa, usa só a renda dela no saldo
+    if pessoa_filtro == "Jeany":
+        renda_para_saldo = renda_j
+    elif pessoa_filtro == "Rafael":
+        renda_para_saldo = renda_r
+    else:
+        renda_para_saldo = renda
+
     dias = max((df_f["data"].max() - df_f["data"].min()).days + 1, 1) if not df_f.empty else 1
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("💸 Despesas", fmt_moeda(desp))
-    c2.metric("💰 Receitas", fmt_moeda(rec))
-    c3.metric("📊 Saldo", fmt_moeda(rec - desp))
+    c2.metric("💰 Renda", fmt_moeda(renda),
+              help=f"Jeany: {fmt_moeda(renda_j)} | Rafael: {fmt_moeda(renda_r)}")
+    c3.metric("📊 Saldo", fmt_moeda(renda_para_saldo - desp),
+              help=f"Renda ({fmt_moeda(renda_para_saldo)}) − Despesas ({fmt_moeda(desp)})")
     c4.metric("📅 Média diária", fmt_moeda(desp / dias))
+
+    # 🪙 Receitas extras (caso você ainda queira ver separado)
+    if rec > 0:
+        st.caption(f"🪙 Receitas extras lançadas no período: **{fmt_moeda(rec)}** "
+                   f"(não entram no saldo acima)")
 
     st.divider()
     st.subheader("💼 Renda x Despesa x Economia por pessoa")
@@ -1314,16 +1340,37 @@ def render_relatorios():
                          title="Distribuição das despesas")
             fig.update_traces(textposition='inside', textinfo='percent+label')
             st.plotly_chart(fig, use_container_width=True, key="rel_pie_cat")
-    with col2:
-        st.subheader("Despesas vs Receitas")
-        df_f2 = df_f.copy()
-        df_f2["mes"] = df_f2.apply(mes_ref_de, axis=1)
-        agrup = df_f2.groupby(["mes", "tipo"])["valor"].sum().reset_index()
-        if not agrup.empty:
-            fig = px.bar(agrup, x="mes", y="valor", color="tipo", barmode="group",
-                         labels={"mes": "Mês", "valor": "R$", "tipo": "Tipo"},
-                         color_discrete_map={"despesa": "#e74c3c", "receita": "#2ecc71"})
-            st.plotly_chart(fig, use_container_width=True, key="rel_bar_desp_rec")
+        with col2:
+            st.subheader("Renda vs Despesas por mês")
+
+            # Despesas por mês
+            df_f2 = df_f.copy()
+            df_f2["mes"] = df_f2.apply(mes_ref_de, axis=1)
+            agrup_desp = (df_f2[df_f2["tipo"] == "despesa"]
+                        .groupby("mes")["valor"].sum()
+                        .reset_index()
+                        .rename(columns={"valor": "Despesas"}))
+
+            # Renda por mês (das rendas cadastradas)
+            meses_graf = sorted(df_f2["mes"].dropna().unique())
+            rendas_rows = []
+            for m in meses_graf:
+                rendas_rows.append({
+                    "mes": m,
+                    "Renda": get_renda(dados, m, "Jeany") + get_renda(dados, m, "Rafael")
+                })
+            agrup_renda = pd.DataFrame(rendas_rows)
+
+            # Junta os dois
+            agrup = pd.merge(agrup_desp, agrup_renda, on="mes", how="outer").fillna(0)
+            agrup = agrup.melt(id_vars="mes", value_vars=["Renda", "Despesas"],
+                            var_name="Tipo", value_name="valor")
+
+            if not agrup.empty:
+                fig = px.bar(agrup, x="mes", y="valor", color="Tipo", barmode="group",
+                            labels={"mes": "Mês", "valor": "R$", "Tipo": "Tipo"},
+                            color_discrete_map={"Despesas": "#e74c3c", "Renda": "#2ecc71"})
+                st.plotly_chart(fig, use_container_width=True, key="rel_bar_renda_desp")
 
     st.divider()
     st.subheader("Evolução de gastos (acumulado por mês)")
