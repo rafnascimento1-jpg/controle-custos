@@ -1658,19 +1658,25 @@ def render_importar():
 
 # ======================= RESUMO TOPO =======================
 def resumo_topo():
-    if dados["lancamentos"]:
+    if dados["lancamentos"] or dados.get("rendas"):
         df_topo = lancamentos_df(dados)
         mes_ref = st.session_state.get("mes_referencia_global") or somar_meses(date.today(), 1).strftime("%Y-%m")
         df_mes = df_topo[df_topo.apply(lambda r: mes_ref_de(r) == mes_ref, axis=1)]
         desp_mes = df_mes[df_mes["tipo"] == "despesa"]["valor"].sum()
-        rec_mes = df_mes[df_mes["tipo"] == "receita"]["valor"].sum()
+
+        # 💰 Renda do mês (vinda da aba Renda) — substitui "Receitas do mês"
+        renda_j = get_renda(dados, mes_ref, "Jeany")
+        renda_r = get_renda(dados, mes_ref, "Rafael")
+        renda_mes = renda_j + renda_r
+
         pendentes = [a for a in dados["acertos"] if a["status"] == "Pendente"]
         total_pend = sum(a["valor"] for a in pendentes)
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("📅 Mês de referência", mes_ref[5:] + "/" + mes_ref[:4])
         c2.metric("💸 Despesas do mês", fmt_moeda(desp_mes))
-        c3.metric("💰 Receitas do mês", fmt_moeda(rec_mes))
+        c3.metric("💰 Renda do mês", fmt_moeda(renda_mes),
+                  help=f"Jeany: {fmt_moeda(renda_j)} | Rafael: {fmt_moeda(renda_r)}")
         c4.metric("⏳ Acertos pendentes",
                   f"{len(pendentes)}" if len(pendentes) == 0
                   else f"{len(pendentes)} ({fmt_moeda(total_pend)})")
