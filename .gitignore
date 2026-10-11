@@ -1,0 +1,20 @@
+# Credenciais — NUNCA subir
+credentials.json
+token.json
+service-account.json
+*.json
+
+# Secrets do Streamlit
+.streamlit/secrets.toml
+
+# Backup local
+dados_custos.json
+
+# Cache Python
+__pycache__/
+*.pyc
+
+# Ambiente virtual
+.venv/
+venv/
+env/
