@@ -382,11 +382,80 @@ def render_novo():
     cabecalho_aba("➕", "Novo Lançamento",
                   "Registre despesas e receitas. Compras no crédito podem ser parceladas.")
 
+    # ==================== Reconhecimento de Nota Fiscal (OCR) ====================
+    with st.expander("📷 Escanear Nota Fiscal (opcional)", expanded=False):
+        foto = st.file_uploader(
+            "Tire uma foto ou envie uma imagem da nota fiscal",
+            type=["jpg", "jpeg", "png"],
+            key="nota_fiscal_foto",
+            help="Após o upload, valor, data e descrição serão preenchidos automaticamente. A imagem não é salva."
+        )
+
+        if foto is not None:
+            with st.spinner("🔍 Identificando informações da nota fiscal..."):
+                try:
+                    img_bytes = foto.getvalue()
+
+                    from google import genai
+                    from google.genai.types import Part
+
+                    client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+
+                    prompt = """Analise esta nota fiscal/cupom brasileiro e extraia as informações em JSON:
+{
+    "valor_total": número (float, apenas o valor total final),
+    "data": "YYYY-MM-DD",
+    "descricao": "nome do estabelecimento ou descrição curta",
+    "categoria": "escolha uma de: Alimentação, Transporte, Moradia, Lazer, Saúde, Educação, Compras, Contas, Outros"
+}
+Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adicional."""
+
+                    resposta = client.models.generate_content(
+                        model="gemini-2.0-flash",
+                        contents=[
+                            Part.from_bytes(data=img_bytes, mime_type=foto.type or "image/jpeg"),
+                            prompt
+                        ]
+                    )
+
+                    texto = resposta.text.strip()
+                    if texto.startswith("```"):
+                        texto = texto.split("```")[1]
+                        if texto.startswith("json"):
+                            texto = texto[4:]
+                    extraido = json.loads(texto.strip())
+
+                    st.session_state["_nota_valor"] = extraido.get("valor_total")
+                    st.session_state["_nota_data"] = extraido.get("data")
+                    st.session_state["_nota_descricao"] = extraido.get("descricao")
+                    st.session_state["_nota_categoria"] = extraido.get("categoria")
+
+                    st.success(
+                        f"✅ Identificado: {extraido.get('descricao') or '—'} | "
+                        f"R$ {extraido.get('valor_total') or 0:.2f} | "
+                        f"{extraido.get('data') or '—'}"
+                    )
+                    st.caption("A imagem foi descartada e não será salva. Confira os campos abaixo antes de salvar.")
+
+                except json.JSONDecodeError:
+                    st.error("Não foi possível interpretar a resposta. Preencha manualmente.")
+                except Exception as e:
+                    st.error(f"Falha no reconhecimento: {e}")
+    # =========================================================================
+
     col1, col2 = st.columns(2)
     with col1:
         tipo = st.radio("Tipo", ["Despesa", "Receita"], horizontal=True, key="novo_tipo")
+
+    # 📅 Data: usa a data da nota se o OCR extraiu
+    data_padrao = date.today()
+    if st.session_state.get("_nota_data"):
+        try:
+            data_padrao = datetime.strptime(st.session_state["_nota_data"], "%Y-%m-%d").date()
+        except (ValueError, TypeError):
+            pass
     with col2:
-        data_lanc = st.date_input("Data", value=date.today(), key="novo_data")
+        data_lanc = st.date_input("Data", value=data_padrao, key="novo_data")
 
     if tipo == "Despesa":
         forma = st.selectbox("Forma de pagamento", FORMAS_PAGAMENTO, key="novo_forma")
@@ -404,10 +473,19 @@ def render_novo():
             valor_input = st.number_input("Valor TOTAL da compra (R$)", min_value=0.0,
                                           step=0.01, format="%.2f", key="novo_valor_total")
         else:
+            # 💰 Valor: usa o valor da nota se o OCR extraiu
+            valor_padrao = float(st.session_state.get("_nota_valor") or 0.0)
             valor_input = st.number_input("Valor (R$)", min_value=0.0, step=0.01,
-                                          format="%.2f", key="novo_valor")
+                                          format="%.2f", value=valor_padrao, key="novo_valor")
     with col4:
-        categoria = st.selectbox("Categoria", dados["categorias"], key="novo_categoria")
+        # 🏷️ Categoria: usa a categoria sugerida se existir na lista
+        cat_sugerida = st.session_state.get("_nota_categoria")
+        if cat_sugerida and cat_sugerida in dados["categorias"]:
+            idx_cat = dados["categorias"].index(cat_sugerida)
+        else:
+            idx_cat = 0
+        categoria = st.selectbox("Categoria", dados["categorias"],
+                                 index=idx_cat, key="novo_categoria")
     with col5:
         pessoa = st.selectbox("Para quem é o gasto", PESSOAS, key="novo_pessoa")
 
@@ -477,8 +555,13 @@ def render_novo():
             f"**{mes_ref_input.strftime('%m/%Y')}**."
         )
 
-    descricao = st.text_input("Descrição", placeholder="Ex: Notebook Dell",
-                              key="novo_descricao")
+    # 📝 Descrição: usa o texto da nota se o OCR extraiu
+    descricao = st.text_input(
+        "Descrição",
+        value=st.session_state.get("_nota_descricao") or "",
+        placeholder="Ex: Notebook Dell",
+        key="novo_descricao"
+    )
 
     if st.button("💾 Salvar lançamento", type="primary", key="btn_salvar_novo"):
         if valor_input <= 0:
@@ -516,6 +599,8 @@ def render_novo():
                         "antecipado_por": None,
                     })
                 if salvar_dados(service, dados):
+                    for k in ["_nota_valor", "_nota_data", "_nota_descricao", "_nota_categoria"]:
+                        st.session_state.pop(k, None)
                     st.success(f"✅ Compra parcelada salva! {len(parcelas_a_criar)} parcela(s).")
                     st.rerun()
             else:
@@ -537,6 +622,8 @@ def render_novo():
                     "antecipado_por": None,
                 })
                 if salvar_dados(service, dados):
+                    for k in ["_nota_valor", "_nota_data", "_nota_descricao", "_nota_categoria"]:
+                        st.session_state.pop(k, None)
                     st.success(f"✅ {tipo} de {fmt_moeda(valor_input)} salva!")
                     st.rerun()
 
