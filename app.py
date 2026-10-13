@@ -333,21 +333,32 @@ def calcular_acerto(df_periodo, divisao_conjunta=0.5):
 
     for _, row in df_desp.iterrows():
         valor = float(row["valor"])
-        pagador = row.get("pagador", row.get("pessoa"))
+        pagador = row.get("pagador")
         dono = row.get("pessoa", "Não informado")
 
+        # --- Quem pagou ---
+        # Se o pagador não for um dos dois, assume que foi gasto conjunto
+        # e distribui o "pago" proporcionalmente ao consumo (evita saldo fantasma).
         if pagador in pago:
             pago[pagador] += valor
+        else:
+            # Pagador desconhecido → divide o "pago" 50/50 pra não sumir com dinheiro
+            pago["Jeany"] += valor * divisao_conjunta
+            pago["Rafael"] += valor * (1 - divisao_conjunta)
 
+        # --- Quem consumiu ---
         if dono == "Jeany e Rafael":
             consumido["Jeany"] += valor * divisao_conjunta
             consumido["Rafael"] += valor * (1 - divisao_conjunta)
         elif dono in consumido:
             consumido[dono] += valor
+        else:
+            # Pessoa desconhecida → trata como conjunto
+            consumido["Jeany"] += valor * divisao_conjunta
+            consumido["Rafael"] += valor * (1 - divisao_conjunta)
 
     saldo = {p: pago[p] - consumido[p] for p in pago}
     return {"pago": pago, "consumido": consumido, "saldo": saldo}
-
 
 # ======================= SESSÃO / ESTADO GLOBAL =======================
 if "service" not in st.session_state:
@@ -539,7 +550,7 @@ def render_lista():
         st.info("Nenhum lançamento ainda.")
         return
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+    col1, col2, col3, col4, col5, col6 = st.columns(6)
     with col1:
         mes_global = st.session_state.mes_referencia_global
         meses_disp = sorted(set(
@@ -550,20 +561,23 @@ def render_lista():
         opcoes = ["Todos"] + list(meses_disp)
         index_padrao = opcoes.index(mes_global) if mes_global in opcoes else 0
         mes_sel = st.selectbox("Mês de referência", options=opcoes, index=index_padrao,
-                               format_func=lambda m: m if m == "Todos" else f"{m[5:]}/{m[:4]}",
-                               key="lista_mes_sel")
+                            format_func=lambda m: m if m == "Todos" else f"{m[5:]}/{m[:4]}",
+                            key="lista_mes_sel")
     with col2:
         cat_sel = st.selectbox("Categoria", ["Todas"] + dados["categorias"],
-                               key="lista_cat_sel")
+                            key="lista_cat_sel")
     with col3:
         tipo_sel = st.selectbox("Tipo", ["Todos", "Despesa", "Receita"],
                                 key="lista_tipo_sel")
     with col4:
         pessoa_sel = st.selectbox("Pessoa", ["Todas"] + PESSOAS + ["Não informado"],
-                                  key="lista_pessoa_sel")
+                                key="lista_pessoa_sel")
     with col5:
         class_sel = st.selectbox("Classificação", ["Todas"] + CLASSIFICACOES,
-                                 key="lista_class_sel")
+                                key="lista_class_sel")
+    with col6:
+        forma_sel = st.selectbox("Forma de pagamento", ["Todas"] + FORMAS_PAGAMENTO,
+                                key="lista_forma_sel")
 
     descricao_busca = st.text_input("🔍 Buscar na descrição",
                                     placeholder="Ex: mercado, notebook, uber...",
@@ -582,6 +596,8 @@ def render_lista():
         df_f = df_f[df_f["classificacao"] == class_sel]
     if descricao_busca:
         df_f = df_f[df_f["descricao"].str.contains(descricao_busca, case=False, na=False)]
+    if forma_sel != "Todas":
+        df_f = df_f[df_f["forma_pagamento"] == forma_sel]
 
     total_desp = df_f[df_f["tipo"] == "despesa"]["valor"].sum()
     total_rec = df_f[df_f["tipo"] == "receita"]["valor"].sum()
@@ -722,11 +738,21 @@ def render_lista():
                 e_desc = st.text_input("Descrição", value=lanc["descricao"],
                                        key=f"edit_desc_{edit_id}")
                 e_forma = st.selectbox("Forma de pagamento", FORMAS_PAGAMENTO,
-                                       index=FORMAS_PAGAMENTO.index(lanc["forma_pagamento"])
-                                       if lanc["forma_pagamento"] in FORMAS_PAGAMENTO else 0,
-                                       key=f"edit_forma_{edit_id}")
+                       index=FORMAS_PAGAMENTO.index(lanc["forma_pagamento"])
+                       if lanc["forma_pagamento"] in FORMAS_PAGAMENTO else 0,
+                       key=f"edit_forma_{edit_id}")
                 e_antecip = st.checkbox("Antecipado?", value=lanc.get("antecipado", False),
                                         key=f"edit_antecip_{edit_id}")
+
+                # 🆕 Opção de aplicar a todas as parcelas
+                aplicar_todas = False
+                if eh_parc and lanc.get("grupo_parcela"):
+                    aplicar_todas = st.checkbox(
+                        "🔁 Aplicar alterações a TODAS as parcelas desta compra "
+                        "(não altera valores, datas nem mês de referência de cada parcela)",
+                        value=False,
+                        key=f"edit_aplicar_todas_{edit_id}"
+                    )
                 e_antecip_por = None
                 if e_antecip:
                     e_antecip_por = st.selectbox("Antecipado por", ["Jeany", "Rafael"],
@@ -742,10 +768,7 @@ def render_lista():
 
                 c1, c2 = st.columns(2)
                 if c1.form_submit_button("Salvar alterações", type="primary"):
-                    lanc.update({
-                        "data": e_data.strftime("%Y-%m-%d"),
-                        "tipo": e_tipo.lower(),
-                        "valor": float(e_valor),
+                    campos_comuns = {
                         "categoria": e_cat,
                         "classificacao": e_class,
                         "descricao": e_desc,
@@ -754,12 +777,35 @@ def render_lista():
                         "pagador": e_pagador,
                         "antecipado": e_antecip,
                         "antecipado_por": e_antecip_por,
-                    })
-                    if permite_mes_ref and e_mes_ref:
-                        lanc["mes_referencia"] = e_mes_ref
+                    }
+                    campos_individuais = {
+                        "data": e_data.strftime("%Y-%m-%d"),
+                        "tipo": e_tipo.lower(),
+                        "valor": float(e_valor),
+                    }
+
+                    if aplicar_todas and lanc.get("grupo_parcela"):
+                        grupo = lanc["grupo_parcela"]
+                        for l in dados["lancamentos"]:
+                            if l.get("grupo_parcela") == grupo:
+                                l.update(campos_comuns)
+                        # A parcela editada também recebe os campos individuais
+                        lanc.update(campos_comuns)
+                        lanc.update(campos_individuais)
+                        if permite_mes_ref and e_mes_ref:
+                            lanc["mes_referencia"] = e_mes_ref
+                    else:
+                        lanc.update(campos_comuns)
+                        lanc.update(campos_individuais)
+                        if permite_mes_ref and e_mes_ref:
+                            lanc["mes_referencia"] = e_mes_ref
+
                     if salvar_dados(service, dados):
                         del st.session_state["edit_id"]
-                        st.success("Atualizado!")
+                        if aplicar_todas and lanc.get("grupo_parcela"):
+                            st.success("✅ Alterações aplicadas a todas as parcelas!")
+                        else:
+                            st.success("Atualizado!")
                         st.rerun()
                 if c2.form_submit_button("Cancelar"):
                     del st.session_state["edit_id"]
