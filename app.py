@@ -411,7 +411,7 @@ def render_novo():
 Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adicional."""
 
                     resposta = client.models.generate_content(
-                        model="gemini-2.0-flash",
+                        model="gemini-3.8-flash",
                         contents=[
                             Part.from_bytes(data=img_bytes, mime_type=foto.type or "image/jpeg"),
                             prompt
