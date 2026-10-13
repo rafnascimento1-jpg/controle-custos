@@ -429,6 +429,10 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
                     st.session_state["_nota_data"] = extraido.get("data")
                     st.session_state["_nota_descricao"] = extraido.get("descricao")
                     st.session_state["_nota_categoria"] = extraido.get("categoria")
+                    # 🔑 LIMPA as chaves dos widgets para forçar o preenchimento
+                    for chave in ["novo_valor", "novo_valor_total", "novo_data",
+                        "novo_descricao", "novo_categoria"]:
+                        st.session_state.pop(chave, None)
 
                     st.success(
                         f"✅ Identificado: {extraido.get('descricao') or '—'} | "
