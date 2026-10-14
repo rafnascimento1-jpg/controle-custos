@@ -692,12 +692,33 @@ def render_lista():
 
     total_desp = df_f[df_f["tipo"] == "despesa"]["valor"].sum()
     total_rec = df_f[df_f["tipo"] == "receita"]["valor"].sum()
+
+    # 🆕 Cálculo de Essencial e Não Essencial (restaurado)
     ess = df_f[(df_f["tipo"] == "despesa") & (df_f["classificacao"] == "Essencial")]["valor"].sum()
     nao_ess = df_f[(df_f["tipo"] == "despesa") & (df_f["classificacao"] == "Não Essencial")]["valor"].sum()
+
+    # 🆕 Correção do Saldo: Renda do Mês - Despesas
+    mes_filtrado = st.session_state.get("lista_mes_sel", "Todos")
+    if mes_filtrado == "Todos":
+        # Se for "Todos", soma a renda de todos os meses que aparecem no filtro
+        meses_unicos = df_f.apply(mes_ref_de, axis=1).unique()
+        renda_mes_filtro = sum(
+            get_renda(dados, m, "Jeany") + get_renda(dados, m, "Rafael")
+            for m in meses_unicos
+        )
+    else:
+        renda_mes_filtro = (
+            get_renda(dados, mes_filtrado, "Jeany") +
+            get_renda(dados, mes_filtrado, "Rafael")
+        )
+
+    saldo_correto = renda_mes_filtro - total_desp
+
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Despesas", fmt_moeda(total_desp))
     c2.metric("Receitas", fmt_moeda(total_rec))
-    c3.metric("Saldo", fmt_moeda(total_rec - total_desp))
+    c3.metric("Saldo", fmt_moeda(saldo_correto),
+              help=f"Renda do período ({fmt_moeda(renda_mes_filtro)}) − Despesas ({fmt_moeda(total_desp)})")
     c4.metric("Essencial", fmt_moeda(ess))
     c5.metric("Não Essencial", fmt_moeda(nao_ess))
 
@@ -1856,12 +1877,11 @@ def resumo_topo():
         pendentes = [a for a in dados["acertos"] if a["status"] == "Pendente"]
         total_pend = sum(a["valor"] for a in pendentes)
 
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("📅 Mês de referência", mes_ref[5:] + "/" + mes_ref[:4])
-        c2.metric("💸 Despesas do mês", fmt_moeda(desp_mes))
-        c3.metric("💰 Renda do mês", fmt_moeda(renda_mes),
+        c1, c2, c3 = st.columns(3) # Mudei para 3 colunas
+        c1.metric("💸 Despesas do mês", fmt_moeda(desp_mes))
+        c2.metric("💰 Renda do mês", fmt_moeda(renda_mes),
                   help=f"Jeany: {fmt_moeda(renda_j)} | Rafael: {fmt_moeda(renda_r)}")
-        c4.metric("⏳ Acertos pendentes",
+        c3.metric("⏳ Acertos pendentes",
                   f"{len(pendentes)}" if len(pendentes) == 0
                   else f"{len(pendentes)} ({fmt_moeda(total_pend)})")
         st.divider()
