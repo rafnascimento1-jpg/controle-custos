@@ -10,10 +10,12 @@ import uuid
 import calendar
 import pytz
 from google.oauth2.credentials import Credentials
+from google.auth.exceptions import RefreshError
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload, MediaIoBaseDownload
+from urllib.parse import urlsplit, urlunsplit
 
 # ======================= CONFIG =======================
 SCOPES = ['https://www.googleapis.com/auth/drive.file']
@@ -122,35 +124,109 @@ hr {
 
 # ======================= GOOGLE DRIVE =======================
 def autenticar_drive():
-    from google.oauth2.credentials import Credentials
-
     # ========== MODO NUVEM (Streamlit Cloud) ==========
     if "google_oauth" in st.secrets:
         creds_info = dict(st.secrets["google_oauth"])
-        creds = Credentials(
-            token=creds_info.get("token"),
-            refresh_token=creds_info["refresh_token"],
-            token_uri=creds_info.get("token_uri", "https://oauth2.googleapis.com/token"),
-            client_id=creds_info["client_id"],
-            client_secret=creds_info["client_secret"],
-            scopes=SCOPES,
-        )
+        saved_creds = st.session_state.get("_drive_oauth_credentials")
+        if saved_creds:
+            creds = Credentials.from_authorized_user_info(
+                json.loads(saved_creds), SCOPES
+            )
+        else:
+            creds = Credentials(
+                token=creds_info.get("token"),
+                refresh_token=creds_info.get("refresh_token"),
+                token_uri=creds_info.get(
+                    "token_uri", "https://oauth2.googleapis.com/token"
+                ),
+                client_id=creds_info["client_id"],
+                client_secret=creds_info["client_secret"],
+                scopes=SCOPES,
+            )
+
         if creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        return build('drive', 'v3', credentials=creds)
+            try:
+                creds.refresh(Request())
+            except RefreshError:
+                creds = None
+            else:
+                st.session_state["_drive_oauth_credentials"] = creds.to_json()
+
+        if creds and creds.valid:
+            return build('drive', 'v3', credentials=creds)
+
+        redirect_uri = urlunsplit(
+            urlsplit(st.context.url)._replace(query="", fragment="")
+        )
+        oauth_state = st.session_state.get("_drive_oauth_state")
+        flow = InstalledAppFlow.from_client_config(
+            {
+                "web": {
+                    "client_id": creds_info["client_id"],
+                    "client_secret": creds_info["client_secret"],
+                    "auth_uri": creds_info.get(
+                        "auth_uri", "https://accounts.google.com/o/oauth2/auth"
+                    ),
+                    "token_uri": creds_info.get(
+                        "token_uri", "https://oauth2.googleapis.com/token"
+                    ),
+                    "redirect_uris": [redirect_uri],
+                }
+            },
+            SCOPES,
+            state=oauth_state,
+            redirect_uri=redirect_uri,
+        )
+
+        auth_error = st.query_params.get("error")
+        if auth_error:
+            st.session_state.pop("_drive_oauth_state", None)
+            st.error(f"Falha na autorização do Google Drive: {auth_error}")
+            st.stop()
+
+        auth_code = st.query_params.get("code")
+        if auth_code:
+            if not oauth_state:
+                raise RuntimeError(
+                    "A sessão de autorização do Google expirou. "
+                    "Recarregue a página para tentar novamente."
+                )
+            flow.fetch_token(authorization_response=st.context.url)
+            creds = flow.credentials
+            st.session_state["_drive_oauth_credentials"] = creds.to_json()
+            st.session_state.pop("_drive_oauth_state", None)
+            st.query_params.clear()
+            st.info(
+                "A nova credencial fica nesta sessão. Para mantê-la após um "
+                "reinício do app, persista o novo refresh token em um "
+                "armazenamento seguro ou atualize os Secrets do Streamlit."
+            )
+            return build('drive', 'v3', credentials=creds)
+
+        auth_url, oauth_state = flow.authorization_url(
+            access_type="offline", prompt="consent"
+        )
+        st.session_state["_drive_oauth_state"] = oauth_state
+        st.warning("A autorização do Google Drive é necessária para continuar.")
+        st.link_button("Autorizar acesso ao Google Drive", auth_url)
+        st.stop()
 
     # ========== MODO LOCAL (seu computador) ==========
     creds = None
     if os.path.exists('token.json'):
         creds = Credentials.from_authorized_user_file('token.json', SCOPES)
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
+    if creds and not creds.valid and creds.expired and creds.refresh_token:
+        try:
             creds.refresh(Request())
-        else:
-            flow = InstalledAppFlow.from_client_secrets_file('credentials.json', SCOPES)
-            creds = flow.run_local_server(port=0)
-        with open('token.json', 'w') as token:
-            token.write(creds.to_json())
+        except RefreshError:
+            creds = None
+
+    if not creds or not creds.valid:
+        flow = InstalledAppFlow.from_client_secrets_file('credentials.json', SCOPES)
+        creds = flow.run_local_server(port=0, prompt='consent', access_type='offline')
+
+    with open('token.json', 'w') as token:
+        token.write(creds.to_json())
     return build('drive', 'v3', credentials=creds)
 def buscar_arquivo_drive(service):
     resultado = service.files().list(
