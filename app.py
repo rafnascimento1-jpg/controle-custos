@@ -4,23 +4,13 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, date, timedelta
 import json
-import os
-import io
 import uuid
 import calendar
 import pytz
-from google.oauth2.credentials import Credentials
-from google.auth.exceptions import RefreshError
-from google_auth_oauthlib.flow import InstalledAppFlow
-from google.auth.transport.requests import Request
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload, MediaIoBaseDownload
-from urllib.parse import urlsplit, urlunsplit
+import firebase_admin
+from firebase_admin import credentials, firestore
 
 # ======================= CONFIG =======================
-SCOPES = ['https://www.googleapis.com/auth/drive.file']
-ARQUIVO_DRIVE = 'dados_custos.json'
-LOCAL_BACKUP = 'dados_custos.json'
 FUSO = pytz.timezone('America/Sao_Paulo')
 
 CATEGORIAS_PADRAO = ["Alimentação", "Transporte", "Moradia", "Lazer",
@@ -30,6 +20,12 @@ PESSOAS = ["Jeany", "Rafael", "Jeany e Rafael"]
 CLASSIFICACOES = ["Essencial", "Não Essencial"]
 
 st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
+
+if not firebase_admin._apps:
+    # Lê direto do arquivo JSON na pasta do projeto
+    cred = credentials.Certificate("firebase-key.json")
+    firebase_admin.initialize_app(cred)
+db = firestore.client()
 
 # ⚡ CSS com cores fixas (tema escuro)
 st.markdown("""
@@ -122,160 +118,6 @@ hr {
 """, unsafe_allow_html=True)
 
 
-# ======================= GOOGLE DRIVE =======================
-def autenticar_drive():
-    # ========== MODO NUVEM (Streamlit Cloud) ==========
-    if "google_oauth" in st.secrets:
-        creds_info = dict(st.secrets["google_oauth"])
-        saved_creds = st.session_state.get("_drive_oauth_credentials")
-        if saved_creds:
-            creds = Credentials.from_authorized_user_info(
-                json.loads(saved_creds), SCOPES
-            )
-        else:
-            creds = Credentials(
-                token=creds_info.get("token"),
-                refresh_token=creds_info.get("refresh_token"),
-                token_uri=creds_info.get(
-                    "token_uri", "https://oauth2.googleapis.com/token"
-                ),
-                client_id=creds_info["client_id"],
-                client_secret=creds_info["client_secret"],
-                scopes=SCOPES,
-            )
-
-        if creds.expired and creds.refresh_token:
-            try:
-                creds.refresh(Request())
-            except RefreshError:
-                creds = None
-            else:
-                st.session_state["_drive_oauth_credentials"] = creds.to_json()
-
-        if creds and creds.valid:
-            return build('drive', 'v3', credentials=creds)
-
-        redirect_uri = urlunsplit(
-            urlsplit(st.context.url)._replace(query="", fragment="")
-        )
-        oauth_state = st.session_state.get("_drive_oauth_state")
-        flow = InstalledAppFlow.from_client_config(
-            {
-                "web": {
-                    "client_id": creds_info["client_id"],
-                    "client_secret": creds_info["client_secret"],
-                    "auth_uri": creds_info.get(
-                        "auth_uri", "https://accounts.google.com/o/oauth2/auth"
-                    ),
-                    "token_uri": creds_info.get(
-                        "token_uri", "https://oauth2.googleapis.com/token"
-                    ),
-                    "redirect_uris": [redirect_uri],
-                }
-            },
-            SCOPES,
-            state=oauth_state,
-            redirect_uri=redirect_uri,
-        )
-
-        auth_error = st.query_params.get("error")
-        if auth_error:
-            st.session_state.pop("_drive_oauth_state", None)
-            st.error(f"Falha na autorização do Google Drive: {auth_error}")
-            st.stop()
-
-        auth_code = st.query_params.get("code")
-        if auth_code:
-            if not oauth_state:
-                raise RuntimeError(
-                    "A sessão de autorização do Google expirou. "
-                    "Recarregue a página para tentar novamente."
-                )
-            flow.fetch_token(authorization_response=st.context.url)
-            creds = flow.credentials
-            st.session_state["_drive_oauth_credentials"] = creds.to_json()
-            st.session_state.pop("_drive_oauth_state", None)
-            st.query_params.clear()
-            st.info(
-                "A nova credencial fica nesta sessão. Para mantê-la após um "
-                "reinício do app, persista o novo refresh token em um "
-                "armazenamento seguro ou atualize os Secrets do Streamlit."
-            )
-            return build('drive', 'v3', credentials=creds)
-
-        auth_url, oauth_state = flow.authorization_url(
-            access_type="offline", prompt="consent"
-        )
-        st.session_state["_drive_oauth_state"] = oauth_state
-        st.warning("A autorização do Google Drive é necessária para continuar.")
-        st.link_button("Autorizar acesso ao Google Drive", auth_url)
-        st.stop()
-
-    # ========== MODO LOCAL (seu computador) ==========
-    creds = None
-    if os.path.exists('token.json'):
-        creds = Credentials.from_authorized_user_file('token.json', SCOPES)
-    if creds and not creds.valid and creds.expired and creds.refresh_token:
-        try:
-            creds.refresh(Request())
-        except RefreshError:
-            creds = None
-
-    if not creds or not creds.valid:
-        flow = InstalledAppFlow.from_client_secrets_file('credentials.json', SCOPES)
-        creds = flow.run_local_server(port=0, prompt='consent', access_type='offline')
-
-    with open('token.json', 'w') as token:
-        token.write(creds.to_json())
-    return build('drive', 'v3', credentials=creds)
-def buscar_arquivo_drive(service):
-    resultado = service.files().list(
-        q=f"name='{ARQUIVO_DRIVE}' and trashed=false",
-        spaces='drive',
-        fields='files(id, name)'
-    ).execute()
-    arquivos = resultado.get('files', [])
-    return arquivos[0]['id'] if arquivos else None
-
-
-def baixar_dados(service):
-    file_id = buscar_arquivo_drive(service)
-    if not file_id:
-        return None
-    try:
-        request = service.files().get_media(fileId=file_id)
-        buffer = io.BytesIO()
-        downloader = MediaIoBaseDownload(buffer, request)
-        done = False
-        while not done:
-            _, done = downloader.next_chunk()
-        buffer.seek(0)
-        return json.loads(buffer.read().decode('utf-8'))
-    except Exception as e:
-        st.warning(f"Erro ao baixar do Drive: {e}")
-        if os.path.exists(LOCAL_BACKUP):
-            with open(LOCAL_BACKUP, 'r') as f:
-                return json.load(f)
-        return None
-
-
-def salvar_dados(service, dados):
-    with open(LOCAL_BACKUP, 'w') as f:
-        json.dump(dados, f, indent=2, default=str, ensure_ascii=False)
-    try:
-        file_id = buscar_arquivo_drive(service)
-        conteudo = json.dumps(dados, indent=2, default=str, ensure_ascii=False).encode('utf-8')
-        media = MediaIoBaseUpload(io.BytesIO(conteudo), mimetype='application/json', resumable=True)
-        if file_id:
-            service.files().update(fileId=file_id, media_body=media).execute()
-        else:
-            service.files().create(body={'name': ARQUIVO_DRIVE}, media_body=media).execute()
-        return True
-    except Exception as e:
-        st.error(f"Erro ao salvar no Drive: {e}")
-        return False
-
-
 def dados_iniciais():
     return {
         "lancamentos": [],
@@ -309,8 +151,10 @@ def calcular_parcelas(valor_total, n_parcelas):
     return parcelas
 
 
-def carregar_dados(service):
-    dados = baixar_dados(service)
+def carregar_dados():
+    referencia = db.collection("controle_custos").document("dados")
+    snapshot = referencia.get()
+    dados = snapshot.to_dict() if snapshot.exists else None
     if not dados:
         dados = dados_iniciais()
     dados.setdefault("lancamentos", [])
@@ -331,6 +175,15 @@ def carregar_dados(service):
         l.setdefault("antecipado", False)
         l.setdefault("antecipado_por", None)
     return dados
+
+
+def salvar_dados(dados):
+    try:
+        db.collection("controle_custos").document("dados").set(dados)
+        return True
+    except Exception as e:
+        st.error(f"Erro ao salvar no Firestore: {e}")
+        return False
 
 
 def lancamentos_df(dados):
@@ -437,15 +290,13 @@ def calcular_acerto(df_periodo, divisao_conjunta=0.5):
     return {"pago": pago, "consumido": consumido, "saldo": saldo}
 
 # ======================= SESSÃO / ESTADO GLOBAL =======================
-if "service" not in st.session_state:
+if "dados" not in st.session_state:
     try:
-        st.session_state.service = autenticar_drive()
-        st.session_state.dados = carregar_dados(st.session_state.service)
+        st.session_state.dados = carregar_dados()
     except Exception as e:
-        st.error(f"Erro na autenticação: {e}")
+        st.error(f"Erro ao carregar dados do Firestore: {e}")
         st.stop()
 
-service = st.session_state.service
 dados = st.session_state.dados
 
 # 🆕 Mês de referência global (padrão: próximo mês)
@@ -678,7 +529,7 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
                         "antecipado": False,
                         "antecipado_por": None,
                     })
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     for k in ["_nota_valor", "_nota_data", "_nota_descricao", "_nota_categoria"]:
                         st.session_state.pop(k, None)
                     st.success(f"✅ Compra parcelada salva! {len(parcelas_a_criar)} parcela(s).")
@@ -701,7 +552,7 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
                     "antecipado": False,
                     "antecipado_por": None,
                 })
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     for k in ["_nota_valor", "_nota_data", "_nota_descricao", "_nota_categoria"]:
                         st.session_state.pop(k, None)
                     st.success(f"✅ {tipo} de {fmt_moeda(valor_input)} salva!")
@@ -820,7 +671,7 @@ def render_lista():
             st.rerun()
         if cols[9].button("🗑️", key=f"dl_{row['id']}"):
             dados["lancamentos"] = [l for l in dados["lancamentos"] if l["id"] != row["id"]]
-            if salvar_dados(service, dados):
+            if salvar_dados(dados):
                 st.success("Removido!")
                 st.rerun()
 
@@ -860,7 +711,7 @@ def render_lista():
             if cols[9].button("🗑️", key=f"dlg_{grupo_id}", help="Excluir compra inteira"):
                 dados["lancamentos"] = [l for l in dados["lancamentos"]
                                         if l.get("grupo_parcela") != grupo_id]
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.success("Compra parcelada removida inteira.")
                     st.rerun()
 
@@ -884,7 +735,7 @@ def render_lista():
                         st.rerun()
                     if cp[9].button("🗑️", key=f"dlp_{p['id']}"):
                         dados["lancamentos"] = [l for l in dados["lancamentos"] if l["id"] != p["id"]]
-                        if salvar_dados(service, dados):
+                        if salvar_dados(dados):
                             st.success("Parcela removida.")
                             st.rerun()
 
@@ -988,7 +839,7 @@ def render_lista():
                         if permite_mes_ref and e_mes_ref:
                             lanc["mes_referencia"] = e_mes_ref
 
-                    if salvar_dados(service, dados):
+                    if salvar_dados(dados):
                         del st.session_state["edit_id"]
                         if aplicar_todas and lanc.get("grupo_parcela"):
                             st.success("✅ Alterações aplicadas a todas as parcelas!")
@@ -1028,7 +879,7 @@ def render_renda():
     if novo_mes and len(novo_mes) == 7 and novo_mes[4] == "-":
         if novo_mes not in dados["rendas"]:
             dados["rendas"][novo_mes] = {"Jeany": 0.0, "Rafael": 0.0}
-            if salvar_dados(service, dados):
+            if salvar_dados(dados):
                 st.success(f"Mês {novo_mes} adicionado.")
                 st.rerun()
 
@@ -1051,7 +902,7 @@ def render_renda():
 
     if st.button("💾 Salvar renda", type="primary", key="btn_salvar_renda"):
         dados["rendas"][mes_renda] = {"Jeany": val_j, "Rafael": val_r}
-        if salvar_dados(service, dados):
+        if salvar_dados(dados):
             st.success(f"Renda de {mes_renda} salva.")
             st.rerun()
 
@@ -1077,7 +928,7 @@ def render_categorias():
         if c2.form_submit_button("➕ Adicionar", type="primary"):
             if nova and nova not in dados["categorias"]:
                 dados["categorias"].append(nova)
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.success(f"Categoria '{nova}' adicionada!")
                     st.rerun()
             elif nova in dados["categorias"]:
@@ -1091,7 +942,7 @@ def render_categorias():
         if c2.button("🗑️ Excluir", key=f"cat_{cat}"):
             dados["categorias"].remove(cat)
             dados["orcamentos"].pop(cat, None)
-            if salvar_dados(service, dados):
+            if salvar_dados(dados):
                 st.success(f"'{cat}' removida.")
                 st.rerun()
 
@@ -1123,7 +974,7 @@ def render_orcamentos():
                                 format="%.2f", key=f"meta_{mes_atual}")
     if nova_meta != meta_atual:
         dados["metas"].setdefault(mes_atual, {})["despesa_total"] = nova_meta
-        salvar_dados(service, dados)
+        salvar_dados(dados)
 
     if not df.empty:
         df_mes = df[(df["tipo"] == "despesa") &
@@ -1151,7 +1002,7 @@ def render_orcamentos():
                                      label_visibility="collapsed", format="%.2f")
         if novo_valor != valor_atual:
             dados["orcamentos"][cat] = novo_valor
-            salvar_dados(service, dados)
+            salvar_dados(dados)
         if novo_valor > 0 and not df_mes.empty:
             gasto = df_mes[df_mes["categoria"] == cat]["valor"].sum()
             pct = gasto / novo_valor
@@ -1270,7 +1121,7 @@ def render_acerto():
                     "data_pagamento": None,
                     "observacao": obs,
                 })
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.success("Acerto registrado no histórico!")
                     st.rerun()
 
@@ -1321,12 +1172,12 @@ def render_acertos_pendentes():
             if cols[5].button("✅ Pago", key=f"pg_{a['id']}"):
                 a["status"] = "Transferido"
                 a["data_pagamento"] = date.today().strftime("%Y-%m-%d")
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.success("Marcado como transferido!")
                     st.rerun()
             if cols[6].button("🗑️", key=f"del_ac_{a['id']}"):
                 dados["acertos"] = [x for x in dados["acertos"] if x["id"] != a["id"]]
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.rerun()
 
     st.divider()
@@ -1700,7 +1551,7 @@ def render_financiamentos():
                     "pagas": int(fin_pagas),
                     "pessoa": fin_pessoa,
                 })
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.success("Financiamento adicionado!")
                     st.rerun()
 
@@ -1727,11 +1578,11 @@ def render_financiamentos():
                                           value=f["pagas"], key=f"pag_{f['id']}")
             if nova_pagas != f["pagas"]:
                 f["pagas"] = int(nova_pagas)
-                salvar_dados(service, dados)
+                salvar_dados(dados)
                 st.rerun()
             if cc2.button("🗑️ Excluir", key=f"delf_{f['id']}"):
                 dados["financiamentos"] = [x for x in dados["financiamentos"] if x["id"] != f["id"]]
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.rerun()
 
 
@@ -1768,7 +1619,7 @@ def render_dividas():
                     "recebidas": int(d_recebidas),
                     "observacao": d_obs,
                 })
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.success("Dívida adicionada!")
                     st.rerun()
 
@@ -1797,11 +1648,11 @@ def render_dividas():
                                         value=d["recebidas"], key=f"rec_{d['id']}")
             if nova_rec != d["recebidas"]:
                 d["recebidas"] = int(nova_rec)
-                salvar_dados(service, dados)
+                salvar_dados(dados)
                 st.rerun()
             if cc2.button("🗑️ Excluir", key=f"deld_{d['id']}"):
                 dados["dividas"] = [x for x in dados["dividas"] if x["id"] != d["id"]]
-                if salvar_dados(service, dados):
+                if salvar_dados(dados):
                     st.rerun()
 
 
@@ -1929,7 +1780,7 @@ def render_importar():
                     erros += 1
                     continue
 
-            if salvar_dados(service, dados):
+            if salvar_dados(dados):
                 st.success(f"✅ {importados} lançamentos importados. {erros} erros ignorados.")
                 st.rerun()
     except Exception as e:
@@ -1976,14 +1827,12 @@ st.markdown("""
     margin-bottom: 0;
 "><span style="color: #2ecc71;">💰</span> Controle de Custos</div>
 """, unsafe_allow_html=True)
-st.markdown('<div class="subtitle">Gerencie despesas e receitas com backup automático no Google Drive</div>',
+st.markdown('<div class="subtitle">Gerencie despesas e receitas com sincronização no Firebase Firestore</div>',
             unsafe_allow_html=True)
 
 with st.sidebar:
     st.header("⚙️ Configurações")
-    if st.button("🔄 Reconectar Google Drive", key="btn_reconectar"):
-        if os.path.exists('token.json'):
-            os.remove('token.json')
+    if st.button("🔄 Recarregar dados do Firebase", key="btn_reconectar"):
         st.session_state.clear()
         st.rerun()
     st.caption("Sincroniza automaticamente ao salvar/editar")
