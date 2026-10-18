@@ -21,9 +21,16 @@ CLASSIFICACOES = ["Essencial", "Não Essencial"]
 
 st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
 
+import os
+
 if not firebase_admin._apps:
-    # Lê direto do arquivo JSON na pasta do projeto
-    cred = credentials.Certificate("firebase-key.json")
+    # Se o arquivo existir (no seu PC), usa ele
+    if os.path.exists("firebase-key.json"):
+        cred = credentials.Certificate("firebase-key.json")
+    # Se não existir (na nuvem), usa o Secrets do Streamlit
+    else:
+        cred = credentials.Certificate(json.loads(st.secrets["firebase_json"]))
+        
     firebase_admin.initialize_app(cred)
 db = firestore.client()
 
