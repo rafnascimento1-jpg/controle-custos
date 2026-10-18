@@ -143,6 +143,10 @@ def dados_iniciais():
 
 # ======================= HELPERS =======================
 def fmt_moeda(v):
+    # Verifica se o modo privacidade está ativado
+    if "mostrar_valores" in st.session_state and not st.session_state["mostrar_valores"]:
+        return "R$ •••••"
+
     return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
@@ -1843,6 +1847,12 @@ st.markdown('<div class="subtitle">Gerencie despesas e receitas com sincronizaç
 
 with st.sidebar:
     st.header("⚙️ Configurações")
+    st.toggle("👁️ Mostrar valores", value=True, key="mostrar_valores")
+    if st.session_state.get("mostrar_valores", True):
+        st.caption("👁️ Valores visíveis")
+    else:
+        st.caption("🙈 Valores ocultos")
+
     if st.button("🔄 Recarregar dados do Firebase", key="btn_reconectar"):
         st.session_state.clear()
         st.rerun()
