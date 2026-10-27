@@ -60,14 +60,21 @@ st.markdown("""
     padding: 14px 18px;
     border-radius: 10px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    overflow: visible !important;
+    min-width: 0 !important;
 }
 [data-testid="stMetricLabel"] {
     font-size: 0.85rem;
     color: #9aa0a6;
+    white-space: normal !important;
 }
 [data-testid="stMetricValue"] {
     font-size: 1.4rem;
     color: #e8eaed;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    line-height: 1.1 !important;
 }
 .stButton > button {
     border-radius: 8px;
@@ -124,6 +131,30 @@ hr {
     letter-spacing: 0.5px;
     margin-top: 12px;
     padding-left: 8px;
+}
+@media (max-width: 640px) {
+    .main-title, div[style*="font-size: 2.2rem"] {
+        font-size: 1.5rem !important;
+    }
+    [data-testid="stMetric"] {
+        padding: 10px 12px !important;
+    }
+    [data-testid="stMetricLabel"] {
+        font-size: 0.72rem !important;
+    }
+    [data-testid="stMetricValue"] {
+        font-size: 1.05rem !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+    }
+    [data-testid="column"] {
+        min-width: 48% !important;
+        flex: 1 1 48% !important;
+    }
+    [data-testid="stMetricValue"] > div {
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+    }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -208,16 +239,27 @@ def lancamentos_df(dados):
     if not dados["lancamentos"]:
         return pd.DataFrame(columns=cols)
     df = pd.DataFrame(dados["lancamentos"])
-    df["data"] = pd.to_datetime(df["data"]).dt.date
+    df["_ordem_insercao"] = range(len(df))
+    df["data"] = pd.to_datetime(df["data"], errors="coerce")
     df["valor"] = df["valor"].astype(float)
     df["pessoa"] = df.get("pessoa", "Não informado").fillna("Não informado")
     df["eh_parcela"] = df.get("eh_parcela", False).fillna(False).astype(bool)
     df["mes_referencia"] = df.get("mes_referencia",
-                                  df["data"].apply(lambda d: d.strftime("%Y-%m")))
+                                  df["data"].apply(
+                                      lambda d: d.strftime("%Y-%m") if pd.notna(d) else ""
+                                  ))
     df["pagador"] = df.get("pagador", df["pessoa"]).fillna(df["pessoa"])
     df["classificacao"] = df.get("classificacao", "Essencial").fillna("Essencial")
     df["antecipado"] = df.get("antecipado", False).fillna(False).astype(bool)
-    return df.sort_values("data", ascending=False).reset_index(drop=True)
+    return (
+        df.sort_values(
+            ["data", "_ordem_insercao"],
+            ascending=[False, False],
+            na_position="last",
+        )
+        .drop(columns="_ordem_insercao")
+        .reset_index(drop=True)
+    )
 
 
 def mes_ref_de(row):
@@ -324,84 +366,15 @@ def render_novo():
     cabecalho_aba("➕", "Novo Lançamento",
                   "Registre despesas e receitas. Compras no crédito podem ser parceladas.")
 
-    # ==================== Reconhecimento de Nota Fiscal (OCR) ====================
-    with st.expander("📷 Escanear Nota Fiscal (opcional)", expanded=False):
-        foto = st.file_uploader(
-            "Tire uma foto ou envie uma imagem da nota fiscal",
-            type=["jpg", "jpeg", "png"],
-            key="nota_fiscal_foto",
-            help="Após o upload, valor, data e descrição serão preenchidos automaticamente. A imagem não é salva."
-        )
-
-        if foto is not None:
-            with st.spinner("🔍 Identificando informações da nota fiscal..."):
-                try:
-                    img_bytes = foto.getvalue()
-
-                    from google import genai
-                    from google.genai.types import Part
-
-                    client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
-
-                    prompt = """Analise esta nota fiscal/cupom brasileiro e extraia as informações em JSON:
-{
-    "valor_total": número (float, apenas o valor total final),
-    "data": "YYYY-MM-DD",
-    "descricao": "nome do estabelecimento ou descrição curta",
-    "categoria": "escolha uma de: Alimentação, Transporte, Moradia, Lazer, Saúde, Educação, Compras, Contas, Outros"
-}
-Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adicional."""
-
-                    resposta = client.models.generate_content(
-                        model="gemini-3.8-flash",
-                        contents=[
-                            Part.from_bytes(data=img_bytes, mime_type=foto.type or "image/jpeg"),
-                            prompt
-                        ]
-                    )
-
-                    texto = resposta.text.strip()
-                    if texto.startswith("```"):
-                        texto = texto.split("```")[1]
-                        if texto.startswith("json"):
-                            texto = texto[4:]
-                    extraido = json.loads(texto.strip())
-
-                    st.session_state["_nota_valor"] = extraido.get("valor_total")
-                    st.session_state["_nota_data"] = extraido.get("data")
-                    st.session_state["_nota_descricao"] = extraido.get("descricao")
-                    st.session_state["_nota_categoria"] = extraido.get("categoria")
-                    # 🔑 LIMPA as chaves dos widgets para forçar o preenchimento
-                    for chave in ["novo_valor", "novo_valor_total", "novo_data",
-                        "novo_descricao", "novo_categoria"]:
-                        st.session_state.pop(chave, None)
-
-                    st.success(
-                        f"✅ Identificado: {extraido.get('descricao') or '—'} | "
-                        f"R$ {extraido.get('valor_total') or 0:.2f} | "
-                        f"{extraido.get('data') or '—'}"
-                    )
-                    st.caption("A imagem foi descartada e não será salva. Confira os campos abaixo antes de salvar.")
-
-                except json.JSONDecodeError:
-                    st.error("Não foi possível interpretar a resposta. Preencha manualmente.")
-                except Exception as e:
-                    st.error(f"Falha no reconhecimento: {e}")
-    # =========================================================================
+    if st.session_state.get("mensagem_sucesso_salvar"):
+        st.success(st.session_state["mensagem_sucesso_salvar"])
 
     col1, col2 = st.columns(2)
     with col1:
         tipo = st.radio("Tipo", ["Despesa", "Receita"], horizontal=True, key="novo_tipo")
 
-    # 📅 Data: usa a data da nota se o OCR extraiu
-    data_padrao = date.today()
-    if st.session_state.get("_nota_data"):
-        try:
-            data_padrao = datetime.strptime(st.session_state["_nota_data"], "%Y-%m-%d").date()
-        except (ValueError, TypeError):
-            pass
     with col2:
-        data_lanc = st.date_input("Data", value=data_padrao, key="novo_data")
+        data_lanc = st.date_input("Data", value=date.today(), key="novo_data")
 
     if tipo == "Despesa":
         forma = st.selectbox("Forma de pagamento", FORMAS_PAGAMENTO, key="novo_forma")
@@ -419,19 +392,11 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
             valor_input = st.number_input("Valor TOTAL da compra (R$)", min_value=0.0,
                                           step=0.01, format="%.2f", key="novo_valor_total")
         else:
-            # 💰 Valor: usa o valor da nota se o OCR extraiu
-            valor_padrao = float(st.session_state.get("_nota_valor") or 0.0)
             valor_input = st.number_input("Valor (R$)", min_value=0.0, step=0.01,
-                                          format="%.2f", value=valor_padrao, key="novo_valor")
+                                          format="%.2f", value=0.0, key="novo_valor")
     with col4:
-        # 🏷️ Categoria: usa a categoria sugerida se existir na lista
-        cat_sugerida = st.session_state.get("_nota_categoria")
-        if cat_sugerida and cat_sugerida in dados["categorias"]:
-            idx_cat = dados["categorias"].index(cat_sugerida)
-        else:
-            idx_cat = 0
         categoria = st.selectbox("Categoria", dados["categorias"],
-                                 index=idx_cat, key="novo_categoria")
+                                 index=0, key="novo_categoria")
     with col5:
         pessoa = st.selectbox("Para quem é o gasto", PESSOAS, key="novo_pessoa")
 
@@ -501,15 +466,49 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
             f"**{mes_ref_input.strftime('%m/%Y')}**."
         )
 
-    # 📝 Descrição: usa o texto da nota se o OCR extraiu
     descricao = st.text_input(
         "Descrição",
-        value=st.session_state.get("_nota_descricao") or "",
+        value="",
         placeholder="Ex: Notebook Dell",
         key="novo_descricao"
     )
 
-    if st.button("💾 Salvar lançamento", type="primary", key="btn_salvar_novo"):
+    data_lanc_str = data_lanc.strftime("%Y-%m-%d")
+    descricao_salva = descricao or "—"
+    if parcelada:
+        valores_lancamentos = calcular_parcelas(valor_input, n_parcelas)[parcela_inicial - 1:]
+    else:
+        valores_lancamentos = [float(valor_input)]
+    identidades_novos_lancamentos = [
+        (data_lanc_str, float(valor), descricao_salva, pessoa)
+        for valor in valores_lancamentos
+    ]
+    assinatura_formulario = (
+        tipo, data_lanc_str, float(valor_input), categoria, classificacao,
+        descricao, forma, pessoa, pagador, parcelada, n_parcelas,
+        parcela_inicial, str(mes_primeira) if mes_primeira else None,
+        mes_referencia_escolhido
+    )
+
+    assinatura_pendente = st.session_state.get("lancamento_duplicado_pendente")
+    if assinatura_pendente != assinatura_formulario:
+        st.session_state.pop("lancamento_duplicado_pendente", None)
+        assinatura_pendente = None
+
+    confirmar_duplicado = False
+    if assinatura_pendente is not None:
+        st.warning(
+            "Já existe um lançamento com a mesma data, valor, descrição e pessoa. "
+            "Confirme se deseja salvar mesmo assim."
+        )
+        confirmar_duplicado = st.button(
+            "Salvar mesmo assim", key="btn_confirmar_duplicado_novo"
+        )
+
+    salvar_clicado = st.button(
+        "💾 Salvar lançamento", type="primary", key="btn_salvar_novo"
+    )
+    if salvar_clicado or confirmar_duplicado:
         if valor_input <= 0:
             st.warning("Informe um valor maior que zero.")
         elif parcelada and n_parcelas < 2:
@@ -517,6 +516,16 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
         elif parcelada and parcela_inicial > n_parcelas:
             st.warning("A parcela inicial não pode ser maior que o total.")
         else:
+            lancamentos_duplicados = any(
+                (lanc.get("data"), lanc.get("valor"), lanc.get("descricao") or "—", lanc.get("pessoa"))
+                == identidade
+                for lanc in dados["lancamentos"]
+                for identidade in identidades_novos_lancamentos
+            )
+            if lancamentos_duplicados and not confirmar_duplicado:
+                st.session_state["lancamento_duplicado_pendente"] = assinatura_formulario
+                st.rerun()
+
             if parcelada:
                 grupo_id = str(uuid.uuid4())
                 todas_parcelas = calcular_parcelas(valor_input, n_parcelas)
@@ -526,12 +535,12 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
                     mes_ref = somar_meses(mes_primeira, idx).strftime("%Y-%m")
                     dados["lancamentos"].append({
                         "id": str(uuid.uuid4()),
-                        "data": data_lanc.strftime("%Y-%m-%d"),
+                        "data": data_lanc_str,
                         "tipo": "despesa",
                         "valor": float(v),
                         "categoria": categoria,
                         "classificacao": classificacao,
-                        "descricao": descricao or "—",
+                        "descricao": descricao_salva,
                         "forma_pagamento": forma,
                         "pessoa": pessoa,
                         "pagador": pagador,
@@ -544,21 +553,22 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
                         "antecipado": False,
                         "antecipado_por": None,
                     })
-                if salvar_dados(dados):
-                    for k in ["_nota_valor", "_nota_data", "_nota_descricao", "_nota_categoria"]:
-                        st.session_state.pop(k, None)
-                    st.success(f"✅ Compra parcelada salva! {len(parcelas_a_criar)} parcela(s).")
+                    if salvar_dados(dados):
+                        st.session_state.pop("lancamento_duplicado_pendente", None)
+                    st.session_state["mensagem_sucesso_salvar"] = (
+                        f"✅ Compra parcelada salva! {len(parcelas_a_criar)} parcela(s)."
+                    )
                     st.rerun()
             else:
-                mes_ref_final = mes_referencia_escolhido if eh_credito else data_lanc.strftime("%Y-%m")
+                mes_ref_final = mes_referencia_escolhido if eh_credito else data_lanc_str[:7]
                 dados["lancamentos"].append({
                     "id": str(uuid.uuid4()),
-                    "data": data_lanc.strftime("%Y-%m-%d"),
+                    "data": data_lanc_str,
                     "tipo": tipo.lower(),
                     "valor": float(valor_input),
                     "categoria": categoria,
                     "classificacao": classificacao,
-                    "descricao": descricao or "—",
+                    "descricao": descricao_salva,
                     "forma_pagamento": forma,
                     "pessoa": pessoa,
                     "pagador": pagador,
@@ -568,9 +578,10 @@ Se algum campo não for legível, use null. Retorne APENAS o JSON, sem texto adi
                     "antecipado_por": None,
                 })
                 if salvar_dados(dados):
-                    for k in ["_nota_valor", "_nota_data", "_nota_descricao", "_nota_categoria"]:
-                        st.session_state.pop(k, None)
-                    st.success(f"✅ {tipo} de {fmt_moeda(valor_input)} salva!")
+                    st.session_state.pop("lancamento_duplicado_pendente", None)
+                    st.session_state["mensagem_sucesso_salvar"] = (
+                        f"✅ {tipo} de {fmt_moeda(valor_input)} salva!"
+                    )
                     st.rerun()
 
 
@@ -656,17 +667,20 @@ def render_lista():
 
     saldo_correto = renda_mes_filtro - total_desp
 
-    c1, c2, c3, c4, c5 = st.columns(5)
+    c1, c2, c3 = st.columns(3)
     c1.metric("Despesas", fmt_moeda(total_desp))
     c2.metric("Receitas", fmt_moeda(total_rec))
     c3.metric("Saldo", fmt_moeda(saldo_correto),
               help=f"Renda do período ({fmt_moeda(renda_mes_filtro)}) − Despesas ({fmt_moeda(total_desp)})")
+    c4, c5 = st.columns(2)
     c4.metric("Essencial", fmt_moeda(ess))
     c5.metric("Não Essencial", fmt_moeda(nao_ess))
 
     st.divider()
 
-    df_normais = df_f[~df_f["eh_parcela"]].copy()
+    df_normais = df_f[~df_f["eh_parcela"]].copy().sort_values(
+        "data", ascending=False, kind="stable"
+    )
     df_parcelas = df_f[df_f["eh_parcela"]].copy()
 
     for _, row in df_normais.iterrows():
@@ -935,7 +949,8 @@ def render_renda():
 
 def render_categorias():
     cabecalho_aba("🏷️", "Categorias",
-                  "Gerencie as categorias usadas para classificar os lançamentos.")
+                  "Gerencie as categorias usadas para classificar os lançamentos. "
+                  "Use ⬆️/⬇️ para mudar a ordem (a ordem vale para todos os menus do app).")
 
     with st.form("nova_cat"):
         c1, c2 = st.columns([3, 1])
@@ -950,17 +965,45 @@ def render_categorias():
                 st.warning("Essa categoria já existe.")
 
     st.divider()
-    st.write("**Categorias existentes:**")
-    for cat in dados["categorias"]:
-        c1, c2 = st.columns([4, 1])
-        c1.write(f"🏷️ {cat}")
-        if c2.button("🗑️ Excluir", key=f"cat_{cat}"):
+    st.write("**Categorias existentes (na ordem em que aparecem nos menus):**")
+
+    total = len(dados["categorias"])
+    for i, cat in enumerate(list(dados["categorias"])):
+        # layout: [nome] [⬆️] [⬇️] [🗑️]
+        c1, c2, c3, c4 = st.columns([4, 0.6, 0.6, 1])
+        c1.write(f"**{i+1}.** 🏷️ {cat}")
+
+        # Botão subir
+        if c2.button(
+            "⬆️",
+            key=f"cat_up_{cat}",
+            disabled=(i == 0),
+            help="Mover para cima",
+        ):
+            cats = dados["categorias"]
+            cats[i - 1], cats[i] = cats[i], cats[i - 1]
+            if salvar_dados(dados):
+                st.rerun()
+
+        # Botão descer
+        if c3.button(
+            "⬇️",
+            key=f"cat_down_{cat}",
+            disabled=(i == total - 1),
+            help="Mover para baixo",
+        ):
+            cats = dados["categorias"]
+            cats[i + 1], cats[i] = cats[i], cats[i + 1]
+            if salvar_dados(dados):
+                st.rerun()
+
+        # Botão excluir
+        if c4.button("🗑️ Excluir", key=f"cat_del_{cat}"):
             dados["categorias"].remove(cat)
             dados["orcamentos"].pop(cat, None)
             if salvar_dados(dados):
                 st.success(f"'{cat}' removida.")
                 st.rerun()
-
 
 def render_orcamentos():
     cabecalho_aba("🎯", "Orçamentos",
@@ -1143,14 +1186,49 @@ def render_acerto():
     with st.expander("📋 Ver detalhamento por categoria e pessoa"):
         df_desp = df_ac[df_ac["tipo"] == "despesa"].copy()
         if not df_desp.empty:
-            tabela = df_desp.groupby(["categoria", "pessoa", "pagador"]).agg(
-                total=("valor", "sum"), qtd=("id", "count")
-            ).reset_index().rename(columns={
-                "categoria": "Categoria", "pessoa": "Para quem",
-                "pagador": "Quem pagou", "total": "Total (R$)", "qtd": "Qtd"
-            })
-            tabela["Total (R$)"] = tabela["Total (R$)"].apply(fmt_moeda)
-            st.dataframe(tabela, use_container_width=True, hide_index=True)
+            grupos = list(df_desp.groupby(
+                ["categoria", "pessoa", "pagador"], dropna=False, sort=False
+            ))
+            linhas_resumo = []
+            for (categoria, pessoa, pagador), grupo in grupos:
+                categoria_label = categoria if pd.notna(categoria) else "Sem categoria"
+                pessoa_label = pessoa if pd.notna(pessoa) else "Não informado"
+                pagador_label = pagador if pd.notna(pagador) else "Não informado"
+                linhas_resumo.append({
+                    "Categoria": categoria_label,
+                    "Pessoa": pessoa_label,
+                    "Pagador": pagador_label,
+                    "Valor Total": fmt_moeda(grupo["valor"].sum()),
+                })
+
+            tabela_resumo = pd.DataFrame(linhas_resumo)
+            selecao = st.dataframe(
+                tabela_resumo,
+                use_container_width=True,
+                hide_index=True,
+                on_select="rerun",
+                selection_mode="single-row",
+            )
+            linhas_selecionadas = selecao.selection.rows
+            if linhas_selecionadas:
+                grupo_selecionado = grupos[linhas_selecionadas[0]][1]
+                detalhes = grupo_selecionado.reindex(columns=[
+                    "data", "descricao", "valor", "forma_pagamento", "classificacao"
+                ]).copy()
+                detalhes["data"] = (
+                    pd.to_datetime(detalhes["data"], errors="coerce")
+                    .dt.strftime("%d/%m/%Y")
+                    .fillna("—")
+                )
+                detalhes["valor"] = detalhes["valor"].apply(fmt_moeda)
+                detalhes = detalhes.rename(columns={
+                    "data": "Data",
+                    "descricao": "Descrição",
+                    "valor": "Valor",
+                    "forma_pagamento": "Forma de Pagamento",
+                    "classificacao": "Classificação",
+                })
+                st.dataframe(detalhes, use_container_width=True, hide_index=True)
         else:
             st.info("Sem despesas no período.")
 
