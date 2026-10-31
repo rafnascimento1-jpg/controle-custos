@@ -79,7 +79,25 @@ st.markdown("""
 .stButton > button {
     border-radius: 8px;
     font-weight: 500;
-    transition: all 0.15s ease;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.7rem;
+    transition: background-color 0.18s ease, border-color 0.18s ease,
+                box-shadow 0.18s ease, transform 0.18s ease;
+}
+.stButton > button:not([kind="primary"]) {
+    background-color: #25272b;
+    border: 1px solid #3c4043;
+    color: #e8eaed;
+}
+.stButton > button:not([kind="primary"]):hover {
+    background-color: #30343a;
+    border-color: #5f666f;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+    transform: translateY(-1px);
+}
+.stButton > button:focus-visible {
+    outline: 2px solid #2ecc71;
+    outline-offset: 2px;
 }
 .stButton > button[kind="primary"] {
     background: linear-gradient(135deg, #2ecc71, #27ae60);
@@ -115,22 +133,8 @@ hr {
 [data-testid="stAlert"] {
     border-radius: 10px;
 }
-[data-testid="stSidebarNav"] ul li a {
-    border-radius: 8px;
-    margin-bottom: 2px;
-    transition: all 0.15s ease;
-}
-[data-testid="stSidebarNav"] ul li a:hover {
-    background-color: rgba(46, 204, 113, 0.12);
-}
-[data-testid="stSidebarNav"] span[data-testid="stSidebarNavHeader"] {
-    font-weight: 700;
-    color: #9aa0a6;
-    text-transform: uppercase;
-    font-size: 0.75rem;
-    letter-spacing: 0.5px;
-    margin-top: 12px;
-    padding-left: 8px;
+[data-testid="stSegmentedControl"] {
+    margin-bottom: 0.5rem;
 }
 @media (max-width: 640px) {
     .main-title, div[style*="font-size: 2.2rem"] {
@@ -684,7 +688,7 @@ def render_lista():
     df_parcelas = df_f[df_f["eh_parcela"]].copy()
 
     for _, row in df_normais.iterrows():
-        cols = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.4, 0.4])
+        cols = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.6, 0.6])
         cols[0].write(f"**{row['data'].strftime('%d/%m/%Y')}**")
         emoji = "🔴" if row["tipo"] == "despesa" else "🟢"
         cols[1].write(f"{emoji} {row['tipo'].capitalize()}")
@@ -695,10 +699,10 @@ def render_lista():
         cols[6].write(f"💳 {row.get('pagador', row['pessoa'])}")
         cor_badge = "verde" if row["classificacao"] == "Essencial" else "amarelo"
         cols[7].markdown(badge(row["classificacao"][:10], cor_badge), unsafe_allow_html=True)
-        if cols[8].button("✏️", key=f"ed_{row['id']}"):
+        if cols[8].button("✏️", key=f"ed_{row['id']}", width="stretch"):
             st.session_state["edit_id"] = row["id"]
             st.rerun()
-        if cols[9].button("🗑️", key=f"dl_{row['id']}"):
+        if cols[9].button("🗑️", key=f"dl_{row['id']}", width="stretch"):
             dados["lancamentos"] = [l for l in dados["lancamentos"] if l["id"] != row["id"]]
             if salvar_dados(dados):
                 st.success("Removido!")
@@ -719,7 +723,7 @@ def render_lista():
             faixa = (f"{num_inicial}/{total_parcelas}" if num_inicial == num_final
                      else f"{num_inicial}-{num_final}/{total_parcelas}")
 
-            cols = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.4, 0.4])
+            cols = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.6, 0.6])
             cols[0].write(f"**{primeira['data'].strftime('%d/%m/%Y')}**")
             cols[1].write("💳 Parcelada")
             cols[2].write(f"**{fmt_moeda(valor_total)}**")
@@ -734,10 +738,12 @@ def render_lista():
             if expandir_key not in st.session_state:
                 st.session_state[expandir_key] = False
             if cols[8].button("▼" if not st.session_state[expandir_key] else "▲",
-                              key=f"expbtn_{grupo_id}", help="Expandir parcelas"):
+                              key=f"expbtn_{grupo_id}", help="Expandir parcelas",
+                              width="stretch"):
                 st.session_state[expandir_key] = not st.session_state[expandir_key]
                 st.rerun()
-            if cols[9].button("🗑️", key=f"dlg_{grupo_id}", help="Excluir compra inteira"):
+            if cols[9].button("🗑️", key=f"dlg_{grupo_id}",
+                              help="Excluir compra inteira", width="stretch"):
                 dados["lancamentos"] = [l for l in dados["lancamentos"]
                                         if l.get("grupo_parcela") != grupo_id]
                 if salvar_dados(dados):
@@ -746,7 +752,7 @@ def render_lista():
 
             if st.session_state[expandir_key]:
                 for _, p in g.iterrows():
-                    cp = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.4, 0.4])
+                    cp = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.6, 0.6])
                     cp[0].write(f"└ {p['parcela_atual']}/{int(p['total_parcelas'])}")
                     cp[1].write(f"📅 {p['mes_referencia']}")
                     cp[2].write(fmt_moeda(p["valor"]))
@@ -759,10 +765,10 @@ def render_lista():
                         cp[7].markdown(badge("✅ Antec.", "azul"), unsafe_allow_html=True)
                     else:
                         cp[7].write("—")
-                    if cp[8].button("✏️", key=f"edp_{p['id']}"):
+                    if cp[8].button("✏️", key=f"edp_{p['id']}", width="stretch"):
                         st.session_state["edit_id"] = p["id"]
                         st.rerun()
-                    if cp[9].button("🗑️", key=f"dlp_{p['id']}"):
+                    if cp[9].button("🗑️", key=f"dlp_{p['id']}", width="stretch"):
                         dados["lancamentos"] = [l for l in dados["lancamentos"] if l["id"] != p["id"]]
                         if salvar_dados(dados):
                             st.success("Parcela removida.")
@@ -775,16 +781,30 @@ def render_lista():
             st.divider()
             st.subheader("✏️ Editar lançamento")
             eh_parc = lanc.get("eh_parcela", False)
+            aplicar_sequencia = False
+            if (eh_parc and lanc.get("grupo_parcela")
+                    and lanc.get("parcela_atual") is not None):
+                modo_edicao_parcelas = st.radio(
+                    "Aplicar alterações em",
+                    ["Apenas esta parcela", "Esta e todas as seguintes"],
+                    horizontal=True,
+                    key=f"edit_modo_parcelas_{edit_id}",
+                )
+                aplicar_sequencia = (
+                    modo_edicao_parcelas == "Esta e todas as seguintes"
+                )
             with st.form(f"editar_{edit_id}"):
                 e_data = st.date_input("Data",
                                        value=datetime.strptime(lanc["data"], "%Y-%m-%d").date(),
-                                       key=f"edit_data_{edit_id}")
+                                       key=f"edit_data_{edit_id}",
+                                       disabled=aplicar_sequencia)
                 e_tipo = st.selectbox("Tipo", ["Despesa", "Receita"],
                                       index=0 if lanc["tipo"] == "despesa" else 1,
                                       disabled=eh_parc, key=f"edit_tipo_{edit_id}")
                 e_valor = st.number_input("Valor", value=float(lanc["valor"]),
                                           min_value=0.0, format="%.2f",
-                                          key=f"edit_valor_{edit_id}")
+                                          key=f"edit_valor_{edit_id}",
+                                          disabled=aplicar_sequencia)
                 e_cat = st.selectbox("Categoria", dados["categorias"],
                                      index=dados["categorias"].index(lanc["categoria"])
                                      if lanc["categoria"] in dados["categorias"] else 0,
@@ -812,15 +832,6 @@ def render_lista():
                 e_antecip = st.checkbox("Antecipado?", value=lanc.get("antecipado", False),
                                         key=f"edit_antecip_{edit_id}")
 
-                # 🆕 Opção de aplicar a todas as parcelas
-                aplicar_todas = False
-                if eh_parc and lanc.get("grupo_parcela"):
-                    aplicar_todas = st.checkbox(
-                        "🔁 Aplicar alterações a TODAS as parcelas desta compra "
-                        "(não altera valores, datas nem mês de referência de cada parcela)",
-                        value=False,
-                        key=f"edit_aplicar_todas_{edit_id}"
-                    )
                 e_antecip_por = None
                 if e_antecip:
                     e_antecip_por = st.selectbox("Antecipado por", ["Jeany", "Rafael"],
@@ -831,7 +842,8 @@ def render_lista():
                     e_mes_ref = st.text_input(
                         "Mês de referência (YYYY-MM)",
                         value=lanc.get("mes_referencia", lanc["data"][:7]),
-                        key=f"edit_mes_ref_{edit_id}"
+                        key=f"edit_mes_ref_{edit_id}",
+                        disabled=aplicar_sequencia,
                     )
 
                 c1, c2 = st.columns(2)
@@ -852,16 +864,13 @@ def render_lista():
                         "valor": float(e_valor),
                     }
 
-                    if aplicar_todas and lanc.get("grupo_parcela"):
+                    if aplicar_sequencia and lanc.get("grupo_parcela"):
                         grupo = lanc["grupo_parcela"]
+                        parcela_editada = int(lanc["parcela_atual"])
                         for l in dados["lancamentos"]:
-                            if l.get("grupo_parcela") == grupo:
+                            if (l.get("grupo_parcela") == grupo
+                                    and int(l.get("parcela_atual") or 0) >= parcela_editada):
                                 l.update(campos_comuns)
-                        # A parcela editada também recebe os campos individuais
-                        lanc.update(campos_comuns)
-                        lanc.update(campos_individuais)
-                        if permite_mes_ref and e_mes_ref:
-                            lanc["mes_referencia"] = e_mes_ref
                     else:
                         lanc.update(campos_comuns)
                         lanc.update(campos_individuais)
@@ -870,8 +879,10 @@ def render_lista():
 
                     if salvar_dados(dados):
                         del st.session_state["edit_id"]
-                        if aplicar_todas and lanc.get("grupo_parcela"):
-                            st.success("✅ Alterações aplicadas a todas as parcelas!")
+                        if aplicar_sequencia and lanc.get("grupo_parcela"):
+                            st.success(
+                                "✅ Alterações aplicadas à parcela selecionada e às seguintes!"
+                            )
                         else:
                             st.success("Atualizado!")
                         st.rerun()
@@ -1982,29 +1993,42 @@ with st.sidebar:
     st.caption(f"📍 Mês ativo: **{st.session_state.mes_referencia_global[5:]}/{st.session_state.mes_referencia_global[:4]}**")
     st.divider()
 
-pages = {
-    "Operação": [
-        st.Page(render_novo, title="➕ Novo Lançamento", default=True),
-        st.Page(render_lista, title="📋 Lançamentos"),
-        st.Page(render_renda, title="💰 Renda"),
-    ],
-    "Planejamento": [
-        st.Page(render_orcamentos, title="🎯 Orçamentos"),
-        st.Page(render_projecao, title="📈 Projeção"),
-        st.Page(render_financiamentos, title="🏦 Financiamentos"),
-        st.Page(render_dividas, title="👥 Dívidas"),
-    ],
-    "Análise": [
-        st.Page(render_acerto, title="⚖️ Acerto de Contas"),
-        st.Page(render_acertos_pendentes, title="✅ Acertos Pendentes"),
-        st.Page(render_relatorios, title="📊 Relatórios"),
-    ],
-    "Configuração": [
-        st.Page(render_categorias, title="🏷️ Categorias"),
-        st.Page(render_importar, title="⚙️ Importar Excel"),
-    ],
+paginas_por_secao = {
+    "Operação": {
+        "➕ Novo Lançamento": render_novo,
+        "📋 Lançamentos": render_lista,
+        "💰 Renda": render_renda,
+    },
+    "Planejamento": {
+        "🎯 Orçamentos": render_orcamentos,
+        "📈 Projeção": render_projecao,
+        "🏦 Financiamentos": render_financiamentos,
+        "👥 Dívidas": render_dividas,
+    },
+    "Análise": {
+        "⚖️ Acerto de Contas": render_acerto,
+        "✅ Acertos Pendentes": render_acertos_pendentes,
+        "📊 Relatórios": render_relatorios,
+    },
+    "Configuração": {
+        "🏷️ Categorias": render_categorias,
+        "⚙️ Importar Excel": render_importar,
+    },
 }
 
-pg = st.navigation(pages, position="sidebar")
+secao_ativa = st.segmented_control(
+    "Seção",
+    options=list(paginas_por_secao),
+    default="Operação",
+    key="nav_secao",
+    label_visibility="collapsed",
+)
+pagina_ativa = st.selectbox(
+    "Página",
+    options=list(paginas_por_secao[secao_ativa]),
+    key=f"nav_pagina_{secao_ativa}",
+    label_visibility="collapsed",
+)
+st.divider()
 resumo_topo()
-pg.run()
+paginas_por_secao[secao_ativa][pagina_ativa]()
