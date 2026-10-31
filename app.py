@@ -185,6 +185,7 @@ def dados_iniciais():
         "dividas": [],
         "financiamentos": [],
         "metas": {},
+        "meta_mensal": 0.0,
     }
 
 # ======================= HELPERS =======================
@@ -226,6 +227,7 @@ def carregar_dados():
     dados.setdefault("dividas", [])
     dados.setdefault("financiamentos", [])
     dados.setdefault("metas", {})
+    dados.setdefault("meta_mensal", 0.0)
 
     for l in dados["lancamentos"]:
         l.setdefault("pessoa", "Não informado")
@@ -290,6 +292,14 @@ def get_renda(dados, mes, pessoa):
 
 def get_meta(dados, mes):
     return float(dados["metas"].get(mes, {}).get("despesa_total", 0.0))
+
+
+def salvar_meta_mensal():
+    valor_anterior = float(dados.get("meta_mensal", 0.0))
+    dados["meta_mensal"] = float(st.session_state["rel_meta_mensal"])
+    if not salvar_dados(dados):
+        dados["meta_mensal"] = valor_anterior
+        st.session_state["rel_meta_mensal"] = valor_anterior
 
 
 def badge(texto, cor="verde"):
@@ -1573,14 +1583,19 @@ def render_relatorios():
                 st.plotly_chart(fig, use_container_width=True, key="rel_bar_renda_desp")
 
     st.divider()
-    st.subheader("Evolução de gastos (acumulado por mês)")
+    st.subheader("Evolução de gastos vs meta mensal")
+    st.session_state.setdefault(
+        "rel_meta_mensal",
+        float(dados.get("meta_mensal", 0.0)),
+    )
     meta_mensal = st.number_input(
         "Meta Mensal (R$)",
         min_value=0.0,
         step=100.0,
         format="%.2f",
         key="rel_meta_mensal",
-        help="Defina o limite mensal para comparar com os gastos acumulados.",
+        on_change=salvar_meta_mensal,
+        help="Defina o limite mensal para comparar com os gastos de cada mês.",
     )
     df_g = df_f[df_f["tipo"] == "despesa"].copy()
     if not df_g.empty:
@@ -1600,11 +1615,7 @@ def render_relatorios():
                 .rename_axis("mes")
                 .reset_index()
             )
-            agg_mes["acumulado"] = agg_mes["valor"].cumsum()
-            agg_mes["meta_acumulada"] = [
-                meta_mensal * numero_mes
-                for numero_mes in range(1, len(agg_mes) + 1)
-            ]
+            agg_mes["meta_mensal"] = meta_mensal
             fig = go.Figure()
             fig.add_trace(go.Bar(
                 x=agg_mes["mes"],
@@ -1616,17 +1627,8 @@ def render_relatorios():
             ))
             fig.add_trace(go.Scatter(
                 x=agg_mes["mes"],
-                y=agg_mes["acumulado"],
-                name="Acumulado",
-                mode="lines+markers+text",
-                text=agg_mes["acumulado"].apply(lambda v: f"R$ {v:,.2f}"),
-                textposition="top center",
-                line=dict(color="#4dabf7", width=3),
-            ))
-            fig.add_trace(go.Scatter(
-                x=agg_mes["mes"],
-                y=agg_mes["meta_acumulada"],
-                name="Meta acumulada",
+                y=agg_mes["meta_mensal"],
+                name="Meta mensal",
                 mode="lines+markers",
                 line=dict(color="#2ecc71", width=3, dash="dot"),
             ))
