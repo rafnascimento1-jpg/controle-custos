@@ -77,12 +77,16 @@ st.markdown("""
     line-height: 1.1 !important;
 }
 .stButton > button {
+    box-sizing: border-box;
     border-radius: 8px;
     font-weight: 500;
     min-height: 2.75rem;
-    padding: 0.45rem 0.7rem;
+    padding: 0.45rem clamp(0.35rem, 2vw, 0.7rem);
     transition: background-color 0.18s ease, border-color 0.18s ease,
                 box-shadow 0.18s ease, transform 0.18s ease;
+}
+[data-testid="column"] .stButton > button {
+    width: 100%;
 }
 .stButton > button:not([kind="primary"]) {
     background-color: #25272b;
@@ -136,6 +140,9 @@ hr {
 [data-testid="stSegmentedControl"] {
     margin-bottom: 0.5rem;
 }
+[data-testid="stSegmentedControl"] button {
+    min-height: 2.75rem;
+}
 @media (max-width: 640px) {
     .main-title, div[style*="font-size: 2.2rem"] {
         font-size: 1.5rem !important;
@@ -158,6 +165,10 @@ hr {
     [data-testid="stMetricValue"] > div {
         overflow-wrap: anywhere !important;
         word-break: break-word !important;
+    }
+    .stButton > button {
+        min-height: 2.75rem;
+        padding-inline: 0.35rem;
     }
 }
 </style>
@@ -1563,22 +1574,68 @@ def render_relatorios():
 
     st.divider()
     st.subheader("Evolução de gastos (acumulado por mês)")
+    meta_mensal = st.number_input(
+        "Meta Mensal (R$)",
+        min_value=0.0,
+        step=100.0,
+        format="%.2f",
+        key="rel_meta_mensal",
+        help="Defina o limite mensal para comparar com os gastos acumulados.",
+    )
     df_g = df_f[df_f["tipo"] == "despesa"].copy()
     if not df_g.empty:
         df_g["mes"] = df_g.apply(mes_ref_de, axis=1)
         agg_mes = df_g.groupby("mes")["valor"].sum().reset_index().sort_values("mes")
-        agg_mes["acumulado"] = agg_mes["valor"].cumsum()
-        fig = go.Figure()
-        fig.add_trace(go.Bar(x=agg_mes["mes"], y=agg_mes["valor"], name="Gasto do mês",
-                             text=agg_mes["valor"].apply(lambda v: f"R$ {v:,.2f}"),
-                             textposition="outside", marker_color="#e74c3c"))
-        fig.add_trace(go.Scatter(x=agg_mes["mes"], y=agg_mes["acumulado"], name="Acumulado",
-                                 mode="lines+markers+text",
-                                 text=agg_mes["acumulado"].apply(lambda v: f"R$ {v:,.2f}"),
-                                 textposition="top center",
-                                 line=dict(color="#2c3e50", width=3)))
-        fig.update_layout(xaxis_title="Mês", yaxis_title="R$", hovermode="x unified")
-        st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
+        if agg_mes.empty:
+            st.info("Não há despesas com mês de referência para exibir no gráfico.")
+        else:
+            meses = pd.period_range(
+                start=agg_mes["mes"].iloc[0],
+                end=agg_mes["mes"].iloc[-1],
+                freq="M",
+            ).astype(str)
+            agg_mes = (
+                agg_mes.set_index("mes")
+                .reindex(meses, fill_value=0)
+                .rename_axis("mes")
+                .reset_index()
+            )
+            agg_mes["acumulado"] = agg_mes["valor"].cumsum()
+            agg_mes["meta_acumulada"] = [
+                meta_mensal * numero_mes
+                for numero_mes in range(1, len(agg_mes) + 1)
+            ]
+            fig = go.Figure()
+            fig.add_trace(go.Bar(
+                x=agg_mes["mes"],
+                y=agg_mes["valor"],
+                name="Gasto do mês",
+                text=agg_mes["valor"].apply(lambda v: f"R$ {v:,.2f}"),
+                textposition="outside",
+                marker_color="#e74c3c",
+            ))
+            fig.add_trace(go.Scatter(
+                x=agg_mes["mes"],
+                y=agg_mes["acumulado"],
+                name="Acumulado",
+                mode="lines+markers+text",
+                text=agg_mes["acumulado"].apply(lambda v: f"R$ {v:,.2f}"),
+                textposition="top center",
+                line=dict(color="#4dabf7", width=3),
+            ))
+            fig.add_trace(go.Scatter(
+                x=agg_mes["mes"],
+                y=agg_mes["meta_acumulada"],
+                name="Meta acumulada",
+                mode="lines+markers",
+                line=dict(color="#2ecc71", width=3, dash="dot"),
+            ))
+            fig.update_layout(
+                xaxis_title="Mês",
+                yaxis_title="R$",
+                hovermode="x unified",
+            )
+            st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
 
 
 def render_projecao():
@@ -2022,6 +2079,7 @@ secao_ativa = st.segmented_control(
     default="Operação",
     key="nav_secao",
     label_visibility="collapsed",
+    width="stretch",
 )
 pagina_ativa = st.selectbox(
     "Página",
