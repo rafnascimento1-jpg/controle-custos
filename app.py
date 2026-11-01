@@ -7,6 +7,7 @@ import json
 import uuid
 import calendar
 import pytz
+from html import escape as html_escape
 import firebase_admin
 from firebase_admin import credentials, firestore
 
@@ -346,6 +347,12 @@ def calcular_acerto(df_periodo, divisao_conjunta=0.5):
         valor = float(row["valor"])
         pagador = row.get("pagador")
         dono = row.get("pessoa", "Não informado")
+        antecipado = row.get("antecipado", False)
+        antecipado_por = row.get("antecipado_por")
+        if pd.notna(antecipado) and bool(antecipado) and pd.notna(antecipado_por):
+            antecipado_por = str(antecipado_por).strip()
+            if antecipado_por:
+                pagador = antecipado_por
 
         # --- Quem pagou ---
         # Se o pagador não for um dos dois, assume que foi gasto conjunto
@@ -614,6 +621,23 @@ def render_lista():
     cabecalho_aba("📋", "Lançamentos",
                   "Filtre, edite e exclua lançamentos. Compras parceladas ficam agrupadas.")
 
+    def pessoa_antecipacao(row):
+        pessoa = row.get("antecipado_por")
+        return (str(pessoa).strip()
+                if pd.notna(pessoa) and str(pessoa).strip()
+                else "Não informado")
+
+    def render_destaque_antecipacao(pessoa):
+        pessoa_html = html_escape(str(pessoa))
+        st.markdown(
+            '<div style="background:rgba(121,192,255,0.10);'
+            'border:1px solid rgba(121,192,255,0.35);'
+            'border-left:4px solid #79c0ff;border-radius:8px;'
+            'padding:7px 12px;margin:4px 0 8px;color:#c9e6ff;">'
+            f'⚡ Antecipado por: <strong>{pessoa_html}</strong></div>',
+            unsafe_allow_html=True,
+        )
+
     df = lancamentos_df(dados)
     if df.empty:
         st.info("Nenhum lançamento ainda.")
@@ -709,6 +733,9 @@ def render_lista():
     df_parcelas = df_f[df_f["eh_parcela"]].copy()
 
     for _, row in df_normais.iterrows():
+        antecipado = bool(row.get("antecipado", False))
+        if antecipado:
+            render_destaque_antecipacao(pessoa_antecipacao(row))
         cols = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.6, 0.6])
         cols[0].write(f"**{row['data'].strftime('%d/%m/%Y')}**")
         emoji = "🔴" if row["tipo"] == "despesa" else "🟢"
@@ -719,7 +746,10 @@ def render_lista():
         cols[5].write(f"👤 {row['pessoa']}")
         cols[6].write(f"💳 {row.get('pagador', row['pessoa'])}")
         cor_badge = "verde" if row["classificacao"] == "Essencial" else "amarelo"
-        cols[7].markdown(badge(row["classificacao"][:10], cor_badge), unsafe_allow_html=True)
+        badges = [badge(row["classificacao"][:10], cor_badge)]
+        if antecipado:
+            badges.insert(0, badge("✅ Antec.", "azul"))
+        cols[7].markdown(" ".join(badges), unsafe_allow_html=True)
         if cols[8].button("✏️", key=f"ed_{row['id']}", width="stretch"):
             st.session_state["edit_id"] = row["id"]
             st.rerun()
@@ -744,6 +774,14 @@ def render_lista():
             faixa = (f"{num_inicial}/{total_parcelas}" if num_inicial == num_final
                      else f"{num_inicial}-{num_final}/{total_parcelas}")
 
+            parcelas_antecipadas = g[g["antecipado"]]
+            pessoas_antecipacao = sorted({
+                pessoa_antecipacao(parcela)
+                for _, parcela in parcelas_antecipadas.iterrows()
+            })
+            if pessoas_antecipacao:
+                render_destaque_antecipacao(", ".join(pessoas_antecipacao))
+
             cols = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.6, 0.6])
             cols[0].write(f"**{primeira['data'].strftime('%d/%m/%Y')}**")
             cols[1].write("💳 Parcelada")
@@ -753,7 +791,10 @@ def render_lista():
             cols[5].write(f"👤 {primeira['pessoa']}")
             cols[6].write(f"💳 {primeira.get('pagador', primeira['pessoa'])}")
             cor_badge = "verde" if primeira["classificacao"] == "Essencial" else "amarelo"
-            cols[7].markdown(badge(primeira["classificacao"][:10], cor_badge), unsafe_allow_html=True)
+            badges = [badge(primeira["classificacao"][:10], cor_badge)]
+            if pessoas_antecipacao:
+                badges.insert(0, badge("✅ Antec.", "azul"))
+            cols[7].markdown(" ".join(badges), unsafe_allow_html=True)
 
             expandir_key = f"exp_{grupo_id}"
             if expandir_key not in st.session_state:
@@ -773,6 +814,9 @@ def render_lista():
 
             if st.session_state[expandir_key]:
                 for _, p in g.iterrows():
+                    antecipado = bool(p.get("antecipado", False))
+                    if antecipado:
+                        render_destaque_antecipacao(pessoa_antecipacao(p))
                     cp = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.6, 0.6])
                     cp[0].write(f"└ {p['parcela_atual']}/{int(p['total_parcelas'])}")
                     cp[1].write(f"📅 {p['mes_referencia']}")
@@ -781,11 +825,11 @@ def render_lista():
                     cp[4].write("")
                     cp[5].write(f"👤 {p['pessoa']}")
                     cp[6].write(f"💳 {p.get('pagador', p['pessoa'])}")
-                    ant = p.get("antecipado", False)
-                    if ant:
-                        cp[7].markdown(badge("✅ Antec.", "azul"), unsafe_allow_html=True)
-                    else:
-                        cp[7].write("—")
+                    cor_badge = "verde" if p["classificacao"] == "Essencial" else "amarelo"
+                    badges = [badge(p["classificacao"][:10], cor_badge)]
+                    if antecipado:
+                        badges.insert(0, badge("✅ Antec.", "azul"))
+                    cp[7].markdown(" ".join(badges), unsafe_allow_html=True)
                     if cp[8].button("✏️", key=f"edp_{p['id']}", width="stretch"):
                         st.session_state["edit_id"] = p["id"]
                         st.rerun()
@@ -855,14 +899,28 @@ def render_lista():
 
                 e_antecip_por = None
                 if e_antecip:
+                    antecipado_por_atual = lanc.get("antecipado_por") or e_pagador
+                    index_antecipado_por = (
+                        ["Jeany", "Rafael"].index(antecipado_por_atual)
+                        if antecipado_por_atual in ["Jeany", "Rafael"] else 0
+                    )
                     e_antecip_por = st.selectbox("Antecipado por", ["Jeany", "Rafael"],
+                                                 index=index_antecipado_por,
                                                  key=f"edit_antecip_por_{edit_id}")
-                permite_mes_ref = eh_parc or (lanc["forma_pagamento"] == "Crédito")
+                permite_mes_ref = (
+                    eh_parc or lanc["forma_pagamento"] == "Crédito"
+                    or e_antecip or lanc.get("antecipado", False)
+                )
                 e_mes_ref = None
                 if permite_mes_ref:
+                    mes_ref_padrao = lanc.get("mes_referencia", lanc["data"][:7])
+                    if e_antecip and (
+                        aplicar_sequencia or not lanc.get("antecipado", False)
+                    ):
+                        mes_ref_padrao = st.session_state.mes_referencia_global
                     e_mes_ref = st.text_input(
                         "Mês de referência (YYYY-MM)",
-                        value=lanc.get("mes_referencia", lanc["data"][:7]),
+                        value=mes_ref_padrao,
                         key=f"edit_mes_ref_{edit_id}",
                         disabled=aplicar_sequencia,
                     )
@@ -892,6 +950,10 @@ def render_lista():
                             if (l.get("grupo_parcela") == grupo
                                     and int(l.get("parcela_atual") or 0) >= parcela_editada):
                                 l.update(campos_comuns)
+                                if e_antecip:
+                                    l["mes_referencia"] = (
+                                        st.session_state.mes_referencia_global
+                                    )
                     else:
                         lanc.update(campos_comuns)
                         lanc.update(campos_individuais)
