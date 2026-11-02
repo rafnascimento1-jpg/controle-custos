@@ -2218,7 +2218,7 @@ def render_dividas():
     with st.form("nova_divida"):
         c1, c2, c3 = st.columns(3)
         with c1:
-            d_pessoa = st.text_input("Pessoa/Devedor", placeholder="Ex: Ione e Kelly",
+            d_pessoa = st.text_input("Pessoa/Devedor", placeholder="Ex: Joao/Maria",
                                      key="div_pessoa_input")
             d_valor_total = st.number_input("Valor total (R$)", min_value=0.0,
                                             step=10.0, format="%.2f",
