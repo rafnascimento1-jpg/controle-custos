@@ -1,15 +1,20 @@
 import streamlit as st
+import requests
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, date, timedelta
 import json
+import os
+import base64
 import uuid
 import calendar
 import pytz
 from html import escape as html_escape
 import firebase_admin
 from firebase_admin import credentials, firestore
+
+st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
 
 # ======================= CONFIG =======================
 FUSO = pytz.timezone('America/Sao_Paulo')
@@ -19,12 +24,6 @@ CATEGORIAS_PADRAO = ["Alimentação", "Transporte", "Moradia", "Lazer",
 FORMAS_PAGAMENTO = ["PIX", "Débito", "Crédito", "Dinheiro", "Boleto", "Transferência"]
 PESSOAS = ["Jeany", "Rafael", "Jeany e Rafael"]
 CLASSIFICACOES = ["Essencial", "Não Essencial"]
-
-st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
-
-import os
-import base64
-import json
 
 if not firebase_admin._apps:
     if os.path.exists("firebase-key.json"):
@@ -38,6 +37,60 @@ if not firebase_admin._apps:
         
     firebase_admin.initialize_app(cred)
 db = firestore.client()
+
+FIREBASE_WEB_API_KEY = st.secrets.get("FIREBASE_WEB_API_KEY", "")
+
+
+def autenticar_usuario(email, senha, operacao):
+    if not FIREBASE_WEB_API_KEY:
+        st.error("Configure FIREBASE_WEB_API_KEY nos secrets da aplicação.")
+        return None
+
+    url = (
+        "https://identitytoolkit.googleapis.com/v1/"
+        f"accounts:{operacao}?key={FIREBASE_WEB_API_KEY}"
+    )
+    try:
+        resposta = requests.post(
+            url,
+            json={"email": email, "password": senha, "returnSecureToken": True},
+            timeout=15,
+        )
+    except requests.RequestException as erro:
+        st.error(f"Não foi possível conectar ao Firebase Authentication: {erro}")
+        return None
+
+    try:
+        resultado = resposta.json()
+    except ValueError:
+        st.error("O Firebase Authentication retornou uma resposta inválida.")
+        return None
+
+    if not resposta.ok:
+        detalhe = resultado.get("error", {}).get("message", "Erro desconhecido")
+        st.error(f"Falha na autenticação: {detalhe}")
+        return None
+
+    uid = resultado.get("localId")
+    email_autenticado = resultado.get("email", email)
+    if not uid:
+        st.error("A resposta do Firebase Authentication não contém o UID do usuário.")
+        return None
+
+    return {"uid": uid, "email": email_autenticado}
+
+
+def obter_workspace_usuario(user_uid):
+    referencia_usuario = db.collection("usuarios").document(user_uid)
+    snapshot = referencia_usuario.get()
+    perfil = snapshot.to_dict() if snapshot.exists else {}
+    workspace_id = perfil.get("workspace_id") if perfil else None
+
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        workspace_id = f"ws_{user_uid[:8]}"
+        referencia_usuario.set({"workspace_id": workspace_id}, merge=True)
+
+    return workspace_id
 
 # ⚡ CSS com cores fixas (tema escuro)
 st.markdown("""
@@ -175,6 +228,45 @@ hr {
 </style>
 """, unsafe_allow_html=True)
 
+if "user" not in st.session_state:
+    st.title("💰 Controle de Custos")
+    aba_entrar, aba_cadastro = st.tabs(["🔒 Entrar", "📝 Criar Conta"])
+
+    with aba_entrar:
+        with st.form("form_entrar"):
+            email_entrar = st.text_input("E-mail", key="email_entrar")
+            senha_entrar = st.text_input("Senha", type="password", key="senha_entrar")
+            enviar_login = st.form_submit_button("Entrar", type="primary")
+        if enviar_login:
+            usuario = autenticar_usuario(email_entrar, senha_entrar, "signInWithPassword")
+            if usuario:
+                st.session_state["user"] = usuario
+                st.rerun()
+
+    with aba_cadastro:
+        with st.form("form_cadastro"):
+            email_cadastro = st.text_input("E-mail", key="email_cadastro")
+            senha_cadastro = st.text_input("Senha", type="password", key="senha_cadastro")
+            enviar_cadastro = st.form_submit_button("Criar Conta", type="primary")
+        if enviar_cadastro:
+            usuario = autenticar_usuario(email_cadastro, senha_cadastro, "signUp")
+            if usuario:
+                st.session_state["user"] = usuario
+                st.rerun()
+
+    st.stop()
+
+if "workspace_id" not in st.session_state:
+    try:
+        st.session_state["workspace_id"] = obter_workspace_usuario(
+            st.session_state["user"]["uid"]
+        )
+    except Exception as erro:
+        st.error(f"Erro ao carregar o workspace do Firestore: {erro}")
+        st.stop()
+
+CURRENT_WORKSPACE_ID = st.session_state["workspace_id"]
+
 
 def dados_iniciais():
     return {
@@ -215,7 +307,9 @@ def calcular_parcelas(valor_total, n_parcelas):
 
 
 def carregar_dados():
-    referencia = db.collection("controle_custos").document("dados")
+    referencia = db.collection("workspaces").document(
+        st.session_state["workspace_id"]
+    )
     snapshot = referencia.get()
     dados = snapshot.to_dict() if snapshot.exists else None
     if not dados:
@@ -243,7 +337,9 @@ def carregar_dados():
 
 def salvar_dados(dados):
     try:
-        db.collection("controle_custos").document("dados").set(dados)
+        db.collection("workspaces").document(
+            st.session_state["workspace_id"]
+        ).set(dados)
         return True
     except Exception as e:
         st.error(f"Erro ao salvar no Firestore: {e}")
@@ -2056,6 +2152,35 @@ st.markdown('<div class="subtitle">Gerencie despesas e receitas com sincronizaç
             unsafe_allow_html=True)
 
 with st.sidebar:
+    st.caption(f"👤 {st.session_state['user']['email']}")
+    if st.button("🚪 Sair", key="btn_sair"):
+        st.session_state.clear()
+        st.rerun()
+
+    with st.expander("🔗 Compartilhar Banco de Dados"):
+        st.write("Compartilhe este código com quem deve usar o mesmo banco:")
+        st.code(CURRENT_WORKSPACE_ID)
+
+        codigo_workspace = st.text_input(
+            "Código do workspace de outra pessoa",
+            key="codigo_workspace_conectar",
+        )
+        if st.button("Conectar ao Workspace", key="btn_conectar_workspace"):
+            novo_workspace_id = codigo_workspace.strip()
+            if not novo_workspace_id or "/" in novo_workspace_id:
+                st.error("Informe um código de workspace válido.")
+            else:
+                try:
+                    db.collection("usuarios").document(
+                        st.session_state["user"]["uid"]
+                    ).set({"workspace_id": novo_workspace_id}, merge=True)
+                except Exception as erro:
+                    st.error(f"Erro ao conectar ao workspace: {erro}")
+                else:
+                    st.session_state["workspace_id"] = novo_workspace_id
+                    st.session_state.pop("dados", None)
+                    st.rerun()
+
     st.header("⚙️ Configurações")
     st.toggle("👁️ Mostrar valores", value=True, key="mostrar_valores")
     if st.session_state.get("mostrar_valores", True):
@@ -2064,7 +2189,11 @@ with st.sidebar:
         st.caption("🙈 Valores ocultos")
 
     if st.button("🔄 Recarregar dados do Firebase", key="btn_reconectar"):
+        usuario_atual = st.session_state["user"]
+        workspace_atual = st.session_state["workspace_id"]
         st.session_state.clear()
+        st.session_state["user"] = usuario_atual
+        st.session_state["workspace_id"] = workspace_atual
         st.rerun()
     st.caption("Sincroniza automaticamente ao salvar/editar")
     st.divider()
