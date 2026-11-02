@@ -370,7 +370,7 @@ def renomear_membros_dados(dados, membros_antigos, membros_novos):
 def dados_iniciais():
     return {
         "lancamentos": [],
-        "membros": ["Jeany", "Rafael"],
+        "membros": ["Pessoa 1", "Pessoa 2"],
         "modo_divisao_padrao": "50/50",
         "porcentagem_manual_p1": 50.0,
         "categorias": CATEGORIAS_PADRAO.copy(),
@@ -1320,7 +1320,7 @@ def render_lista():
 
 
 def render_renda():
-    cabecalho_aba("💰", "Renda Mensal",
+    cabecalho_aba("💼", "Renda Mensal",
                   "Cadastre a renda de cada pessoa por mês. Usada para calcular economia líquida.")
 
     mes_global = st.session_state.mes_referencia_global
@@ -2209,7 +2209,7 @@ def render_financiamentos():
 
 
 def render_dividas():
-    cabecalho_aba("👥", "Dívidas a Terceiros",
+    cabecalho_aba("🤝", "Empréstimos Concedidos",
                   "Registre empréstimos feitos a outras pessoas e acompanhe o recebimento.")
 
     with st.form("nova_divida"):
@@ -2462,6 +2462,29 @@ with st.sidebar:
         st.write("Compartilhe este código com quem deve usar o mesmo banco:")
         st.code(CURRENT_WORKSPACE_ID)
 
+        user_uid = st.session_state["user"]["uid"]
+        workspace_padrao = f"ws_{user_uid[:8]}"
+        if st.session_state.pop("workspace_proprio_restaurado", False):
+            st.success("Workspace próprio restaurado com sucesso.")
+
+        if st.session_state["workspace_id"] != workspace_padrao:
+            if st.button(
+                "🔄 Restaurar Meu Workspace Próprio",
+                key="btn_restaurar_workspace",
+            ):
+                try:
+                    db.collection("usuarios").document(user_uid).set(
+                        {"workspace_id": workspace_padrao},
+                        merge=True,
+                    )
+                except Exception as erro:
+                    st.error(f"Erro ao restaurar seu workspace: {erro}")
+                else:
+                    st.session_state["workspace_id"] = workspace_padrao
+                    st.session_state.pop("dados", None)
+                    st.session_state["workspace_proprio_restaurado"] = True
+                    st.rerun()
+
         codigo_workspace = st.text_input(
             "Código do workspace de outra pessoa",
             key="codigo_workspace_conectar",
@@ -2544,21 +2567,24 @@ with st.sidebar:
     st.caption(f"📍 Mês ativo: **{st.session_state.mes_referencia_global[5:]}/{st.session_state.mes_referencia_global[:4]}**")
     st.divider()
 
+class render_Emprestimos_Concedidos:
+    ...
+
 paginas_por_secao = {
     "Operação": {
         "➕ Novo Lançamento": render_novo,
         "📋 Lançamentos": render_lista,
-        "💰 Renda": render_renda,
+        "💼 Renda Mensal": render_renda,
     },
     "Planejamento": {
         "🎯 Orçamentos": render_orcamentos,
         "📈 Projeção": render_projecao,
         "🏦 Financiamentos": render_financiamentos,
-        "👥 Dívidas": render_dividas,
+        "🤝 Empréstimos Concedidos": render_dividas,
     },
     "Análise": {
         "⚖️ Acerto de Contas": render_acerto,
-        "✅ Acertos Pendentes": render_acertos_pendentes,
+        "📜 Histórico de Acertos": render_acertos_pendentes,
         "📊 Relatórios": render_relatorios,
     },
     "Configuração": {
