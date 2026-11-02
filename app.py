@@ -479,18 +479,21 @@ def lancamentos_df(dados):
     cols = ["id","data","tipo","valor","categoria","descricao","forma_pagamento",
             "pessoa","eh_parcela","mes_referencia","pagador","classificacao",
             "antecipado","antecipado_por"]
-    if not dados["lancamentos"]:
+    if not dados.get("lancamentos"):
         return pd.DataFrame(columns=cols)
     df = pd.DataFrame(dados["lancamentos"])
+    for coluna in cols:
+        if coluna not in df.columns:
+            df[coluna] = None
     df["_ordem_insercao"] = range(len(df))
     df["data"] = pd.to_datetime(df["data"], errors="coerce")
     df["valor"] = df["valor"].astype(float)
     df["pessoa"] = df.get("pessoa", "Não informado").fillna("Não informado")
     df["eh_parcela"] = df.get("eh_parcela", False).fillna(False).astype(bool)
-    df["mes_referencia"] = df.get("mes_referencia",
-                                  df["data"].apply(
-                                      lambda d: d.strftime("%Y-%m") if pd.notna(d) else ""
-                                  ))
+    mes_referencia_padrao = df["data"].apply(
+        lambda d: d.strftime("%Y-%m") if pd.notna(d) else ""
+    )
+    df["mes_referencia"] = df["mes_referencia"].fillna(mes_referencia_padrao)
     df["pagador"] = df.get("pagador", df["pessoa"]).fillna(df["pessoa"])
     df["classificacao"] = df.get("classificacao", "Essencial").fillna("Essencial")
     df["antecipado"] = df.get("antecipado", False).fillna(False).astype(bool)
@@ -2415,8 +2418,11 @@ def resumo_topo():
     if dados["lancamentos"] or dados.get("rendas"):
         df_topo = lancamentos_df(dados)
         mes_ref = st.session_state.get("mes_referencia_global") or somar_meses(date.today(), 1).strftime("%Y-%m")
-        df_mes = df_topo[df_topo.apply(lambda r: mes_ref_de(r) == mes_ref, axis=1)]
-        desp_mes = df_mes[df_mes["tipo"] == "despesa"]["valor"].sum()
+        if df_topo.empty:
+            desp_mes = 0.0
+        else:
+            df_mes = df_topo[df_topo.apply(lambda r: mes_ref_de(r) == mes_ref, axis=1)]
+            desp_mes = df_mes[df_mes["tipo"] == "despesa"]["valor"].sum()
 
         # 💰 Renda do mês (vinda da aba Renda) — substitui "Receitas do mês"
         renda_p1 = get_renda(dados, mes_ref, p1)
