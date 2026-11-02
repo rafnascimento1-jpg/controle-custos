@@ -890,8 +890,8 @@ def render_novo():
                             porcentagem_especifica_p1
                         )
                     dados["lancamentos"].append(novo_lancamento)
-                    if salvar_dados(dados):
-                        st.session_state.pop("lancamento_duplicado_pendente", None)
+                if salvar_dados(dados):
+                    st.session_state.pop("lancamento_duplicado_pendente", None)
                     st.session_state["mensagem_sucesso_salvar"] = (
                         f"✅ Compra parcelada salva! {len(parcelas_a_criar)} parcela(s)."
                     )
