@@ -7,6 +7,7 @@ from datetime import datetime, date, timedelta
 import json
 import os
 import base64
+import math
 import uuid
 import calendar
 import pytz
@@ -22,7 +23,6 @@ FUSO = pytz.timezone('America/Sao_Paulo')
 CATEGORIAS_PADRAO = ["Alimentação", "Transporte", "Moradia", "Lazer",
                      "Saúde", "Educação", "Compras", "Contas", "Outros"]
 FORMAS_PAGAMENTO = ["PIX", "Débito", "Crédito", "Dinheiro", "Boleto", "Transferência"]
-PESSOAS = ["Jeany", "Rafael", "Jeany e Rafael"]
 CLASSIFICACOES = ["Essencial", "Não Essencial"]
 
 if not firebase_admin._apps:
@@ -78,6 +78,42 @@ def autenticar_usuario(email, senha, operacao):
         return None
 
     return {"uid": uid, "email": email_autenticado}
+
+
+def solicitar_redefinicao_senha(email):
+    if not FIREBASE_WEB_API_KEY:
+        st.error("Configure FIREBASE_WEB_API_KEY nos secrets da aplicação.")
+        return
+    if not email or not email.strip():
+        st.error("Informe o e-mail cadastrado.")
+        return
+
+    url = (
+        "https://identitytoolkit.googleapis.com/v1/"
+        f"accounts:sendOobCode?key={FIREBASE_WEB_API_KEY}"
+    )
+    try:
+        resposta = requests.post(
+            url,
+            json={"requestType": "PASSWORD_RESET", "email": email.strip()},
+            timeout=15,
+        )
+    except requests.RequestException as erro:
+        st.error(f"Não foi possível solicitar a redefinição de senha: {erro}")
+        return
+
+    try:
+        resultado = resposta.json()
+    except ValueError:
+        st.error("O Firebase Authentication retornou uma resposta inválida.")
+        return
+
+    if not resposta.ok:
+        detalhe = resultado.get("error", {}).get("message", "Erro desconhecido")
+        st.error(f"Não foi possível enviar o e-mail de redefinição: {detalhe}")
+        return
+
+    st.success("E-mail de redefinição enviado. Verifique sua caixa de entrada.")
 
 
 def obter_workspace_usuario(user_uid):
@@ -230,7 +266,9 @@ hr {
 
 if "user" not in st.session_state:
     st.title("💰 Controle de Custos")
-    aba_entrar, aba_cadastro = st.tabs(["🔒 Entrar", "📝 Criar Conta"])
+    aba_entrar, aba_cadastro, aba_redefinir = st.tabs([
+        "🔒 Entrar", "📝 Criar Conta", "🔑 Esqueci a Senha"
+    ])
 
     with aba_entrar:
         with st.form("form_entrar"):
@@ -254,6 +292,17 @@ if "user" not in st.session_state:
                 st.session_state["user"] = usuario
                 st.rerun()
 
+    with aba_redefinir:
+        with st.form("form_redefinir_senha"):
+            email_redefinir = st.text_input(
+                "E-mail cadastrado", key="email_redefinir_senha"
+            )
+            enviar_redefinicao = st.form_submit_button(
+                "Enviar e-mail de redefinição", type="primary"
+            )
+        if enviar_redefinicao:
+            solicitar_redefinicao_senha(email_redefinir)
+
     st.stop()
 
 if "workspace_id" not in st.session_state:
@@ -268,9 +317,62 @@ if "workspace_id" not in st.session_state:
 CURRENT_WORKSPACE_ID = st.session_state["workspace_id"]
 
 
+def obter_opcoes_membros(dados):
+    membros = dados.get("membros", ["Pessoa 1", "Pessoa 2"])
+    if (
+        not isinstance(membros, list)
+        or len(membros) < 2
+        or not all(isinstance(membro, str) and membro.strip() for membro in membros[:2])
+        or membros[0].strip().casefold() == membros[1].strip().casefold()
+    ):
+        membros = ["Pessoa 1", "Pessoa 2"]
+    p1, p2 = (membro.strip() for membro in membros[:2])
+    opcao_conjunta = f"{p1} e {p2}"
+    return p1, p2, opcao_conjunta, [p1, p2, opcao_conjunta]
+
+
+def renomear_membros_dados(dados, membros_antigos, membros_novos):
+    p1_antigo, p2_antigo = membros_antigos
+    p1_novo, p2_novo = membros_novos
+    nomes = {
+        p1_antigo: p1_novo,
+        p2_antigo: p2_novo,
+        f"{p1_antigo} e {p2_antigo}": f"{p1_novo} e {p2_novo}",
+    }
+
+    for lancamento in dados["lancamentos"]:
+        for campo in ("pessoa", "pagador", "antecipado_por"):
+            if lancamento.get(campo) in nomes:
+                lancamento[campo] = nomes[lancamento[campo]]
+
+    for colecao in ("dividas", "financiamentos"):
+        for item in dados[colecao]:
+            if item.get("pessoa") in nomes:
+                item["pessoa"] = nomes[item["pessoa"]]
+
+    for acerto in dados["acertos"]:
+        for campo in ("devedor", "credor"):
+            if acerto.get(campo) in nomes:
+                acerto[campo] = nomes[acerto[campo]]
+
+    for renda_mes in dados["rendas"].values():
+        valores_antigos = (
+            renda_mes.get(p1_antigo, 0.0),
+            renda_mes.get(p2_antigo, 0.0),
+        )
+        if p1_antigo != p1_novo:
+            renda_mes.pop(p1_antigo, None)
+        if p2_antigo != p2_novo:
+            renda_mes.pop(p2_antigo, None)
+        renda_mes[p1_novo], renda_mes[p2_novo] = valores_antigos
+
+
 def dados_iniciais():
     return {
         "lancamentos": [],
+        "membros": ["Jeany", "Rafael"],
+        "modo_divisao_padrao": "50/50",
+        "porcentagem_manual_p1": 50.0,
         "categorias": CATEGORIAS_PADRAO.copy(),
         "orcamentos": {},
         "acertos": [],
@@ -314,6 +416,7 @@ def carregar_dados():
     dados = snapshot.to_dict() if snapshot.exists else None
     if not dados:
         dados = dados_iniciais()
+    membros_ausentes = "membros" not in dados
     dados.setdefault("lancamentos", [])
     dados.setdefault("categorias", CATEGORIAS_PADRAO.copy())
     dados.setdefault("orcamentos", {})
@@ -323,6 +426,32 @@ def carregar_dados():
     dados.setdefault("financiamentos", [])
     dados.setdefault("metas", {})
     dados.setdefault("meta_mensal", 0.0)
+    dados.setdefault("membros", ["Pessoa 1", "Pessoa 2"])
+    dados.setdefault("modo_divisao_padrao", "50/50")
+    dados.setdefault("porcentagem_manual_p1", 50.0)
+    if dados["modo_divisao_padrao"] not in {"50/50", "proporcional", "manual"}:
+        dados["modo_divisao_padrao"] = "50/50"
+    dados["porcentagem_manual_p1"] = min(
+        max(float(dados["porcentagem_manual_p1"]), 0.0), 100.0
+    )
+
+    if membros_ausentes:
+        possui_nomes_legados = any(
+            item.get(campo) in {"Jeany", "Rafael", "Jeany e Rafael"}
+            for colecao, campos in (
+                ("lancamentos", ("pessoa", "pagador", "antecipado_por")),
+                ("acertos", ("devedor", "credor")),
+                ("dividas", ("pessoa",)),
+                ("financiamentos", ("pessoa",)),
+            )
+            for item in dados[colecao]
+            for campo in campos
+        ) or any(
+            any(nome in renda_mes for nome in ("Jeany", "Rafael"))
+            for renda_mes in dados["rendas"].values()
+        )
+        if possui_nomes_legados:
+            dados["membros"] = ["Jeany", "Rafael"]
 
     for l in dados["lancamentos"]:
         l.setdefault("pessoa", "Não informado")
@@ -434,13 +563,41 @@ def cabecalho_aba(icone, titulo, descricao):
 
 
 # ==================== CÁLCULO DE ACERTO ====================
-def calcular_acerto(df_periodo, divisao_conjunta=0.5):
+def obter_divisao_p1(row, dados, p1, p2, divisao_conjunta=0.5):
+    porcentagem_individual = row.get("porcentagem_p1")
+    if porcentagem_individual is not None:
+        try:
+            porcentagem_individual = float(porcentagem_individual)
+        except (TypeError, ValueError):
+            porcentagem_individual = float("nan")
+        if math.isfinite(porcentagem_individual):
+            return min(max(porcentagem_individual / 100, 0), 1)
+
+    modo_divisao = dados.get("modo_divisao_padrao", "50/50")
+    if modo_divisao == "proporcional":
+        mes = mes_ref_de(row)
+        renda_p1 = get_renda(dados, mes, p1)
+        renda_p2 = get_renda(dados, mes, p2)
+        total_renda = renda_p1 + renda_p2
+        return renda_p1 / total_renda if total_renda > 0 else 0.5
+    if modo_divisao == "manual":
+        porcentagem_manual_p1 = float(dados.get("porcentagem_manual_p1", 50.0))
+        return min(max(porcentagem_manual_p1 / 100, 0), 1)
+    return divisao_conjunta
+
+
+def calcular_acerto(
+    df_periodo, p1, p2, opcao_conjunta, dados, divisao_conjunta=0.5
+):
     df_desp = df_periodo[df_periodo["tipo"] == "despesa"].copy()
-    pago = {"Jeany": 0.0, "Rafael": 0.0}
-    consumido = {"Jeany": 0.0, "Rafael": 0.0}
+    pago = {p1: 0.0, p2: 0.0}
+    consumido = {p1: 0.0, p2: 0.0}
 
     for _, row in df_desp.iterrows():
         valor = float(row["valor"])
+        divisao_p1 = obter_divisao_p1(row, dados, p1, p2, divisao_conjunta)
+        divisao_p2 = 1 - divisao_p1
+
         pagador = row.get("pagador")
         dono = row.get("pessoa", "Não informado")
         antecipado = row.get("antecipado", False)
@@ -456,20 +613,19 @@ def calcular_acerto(df_periodo, divisao_conjunta=0.5):
         if pagador in pago:
             pago[pagador] += valor
         else:
-            # Pagador desconhecido → divide o "pago" 50/50 pra não sumir com dinheiro
-            pago["Jeany"] += valor * divisao_conjunta
-            pago["Rafael"] += valor * (1 - divisao_conjunta)
+            pago[p1] += valor * divisao_p1
+            pago[p2] += valor * divisao_p2
 
         # --- Quem consumiu ---
-        if dono == "Jeany e Rafael":
-            consumido["Jeany"] += valor * divisao_conjunta
-            consumido["Rafael"] += valor * (1 - divisao_conjunta)
+        if dono == opcao_conjunta:
+            consumido[p1] += valor * divisao_p1
+            consumido[p2] += valor * divisao_p2
         elif dono in consumido:
             consumido[dono] += valor
         else:
             # Pessoa desconhecida → trata como conjunto
-            consumido["Jeany"] += valor * divisao_conjunta
-            consumido["Rafael"] += valor * (1 - divisao_conjunta)
+            consumido[p1] += valor * divisao_p1
+            consumido[p2] += valor * divisao_p2
 
     saldo = {p: pago[p] - consumido[p] for p in pago}
     return {"pago": pago, "consumido": consumido, "saldo": saldo}
@@ -483,6 +639,37 @@ if "dados" not in st.session_state:
         st.stop()
 
 dados = st.session_state.dados
+p1, p2, opcao_conjunta, opcoes_pessoas = obter_opcoes_membros(dados)
+opcoes_pagadores = [p1, p2]
+
+
+def salvar_preferencia_divisao(campo, chave_widget):
+    valor_anterior = dados.get(
+        campo, "50/50" if campo == "modo_divisao_padrao" else 50.0
+    )
+    valor_novo = st.session_state[chave_widget]
+    if campo == "modo_divisao_padrao":
+        valor_novo = {
+            "Padrão (50% / 50%)": "50/50",
+            "Proporcional à Renda do Mês": "proporcional",
+            "Personalizada (Porcentagem manual)": "manual",
+        }[valor_novo]
+    else:
+        valor_novo = float(valor_novo)
+
+    dados[campo] = valor_novo
+    if not salvar_dados(dados):
+        dados[campo] = valor_anterior
+        st.session_state[chave_widget] = (
+            {
+                "50/50": "Padrão (50% / 50%)",
+                "proporcional": "Proporcional à Renda do Mês",
+                "manual": "Personalizada (Porcentagem manual)",
+            }[valor_anterior]
+            if campo == "modo_divisao_padrao"
+            else float(valor_anterior)
+        )
+
 
 # 🆕 Mês de referência global (padrão: próximo mês)
 if "mes_referencia_global" not in st.session_state:
@@ -526,7 +713,23 @@ def render_novo():
         categoria = st.selectbox("Categoria", dados["categorias"],
                                  index=0, key="novo_categoria")
     with col5:
-        pessoa = st.selectbox("Para quem é o gasto", PESSOAS, key="novo_pessoa")
+        pessoa = st.selectbox("Para quem é o gasto", opcoes_pessoas, key="novo_pessoa")
+
+    definir_divisao_especifica = False
+    porcentagem_especifica_p1 = None
+    if tipo == "Despesa" and pessoa == opcao_conjunta:
+        definir_divisao_especifica = st.checkbox(
+            "Definir divisão específica para este gasto?",
+            key="novo_divisao_especifica",
+        )
+        if definir_divisao_especifica:
+            porcentagem_especifica_p1 = st.slider(
+                f"Parte de {p1} (%)",
+                min_value=0,
+                max_value=100,
+                value=50,
+                key="novo_porcentagem_p1",
+            )
 
     classificacao = st.radio(
         "Classificação", CLASSIFICACOES, horizontal=True,
@@ -536,7 +739,7 @@ def render_novo():
 
     if tipo == "Despesa":
         pagador = st.selectbox(
-            "Quem pagou (desembolsou o dinheiro)", ["Jeany", "Rafael"],
+            "Quem pagou (desembolsou o dinheiro)", opcoes_pagadores,
             help="Pode ser diferente de 'para quem é o gasto'.",
             key="novo_pagador"
         )
@@ -615,7 +818,8 @@ def render_novo():
         tipo, data_lanc_str, float(valor_input), categoria, classificacao,
         descricao, forma, pessoa, pagador, parcelada, n_parcelas,
         parcela_inicial, str(mes_primeira) if mes_primeira else None,
-        mes_referencia_escolhido
+        mes_referencia_escolhido, definir_divisao_especifica,
+        porcentagem_especifica_p1,
     )
 
     assinatura_pendente = st.session_state.get("lancamento_duplicado_pendente")
@@ -661,7 +865,7 @@ def render_novo():
                 for idx, v in enumerate(parcelas_a_criar):
                     numero_parcela = parcela_inicial + idx
                     mes_ref = somar_meses(mes_primeira, idx).strftime("%Y-%m")
-                    dados["lancamentos"].append({
+                    novo_lancamento = {
                         "id": str(uuid.uuid4()),
                         "data": data_lanc_str,
                         "tipo": "despesa",
@@ -680,7 +884,12 @@ def render_novo():
                         "eh_parcela": True,
                         "antecipado": False,
                         "antecipado_por": None,
-                    })
+                    }
+                    if definir_divisao_especifica:
+                        novo_lancamento["porcentagem_p1"] = float(
+                            porcentagem_especifica_p1
+                        )
+                    dados["lancamentos"].append(novo_lancamento)
                     if salvar_dados(dados):
                         st.session_state.pop("lancamento_duplicado_pendente", None)
                     st.session_state["mensagem_sucesso_salvar"] = (
@@ -689,7 +898,7 @@ def render_novo():
                     st.rerun()
             else:
                 mes_ref_final = mes_referencia_escolhido if eh_credito else data_lanc_str[:7]
-                dados["lancamentos"].append({
+                novo_lancamento = {
                     "id": str(uuid.uuid4()),
                     "data": data_lanc_str,
                     "tipo": tipo.lower(),
@@ -704,7 +913,12 @@ def render_novo():
                     "mes_referencia": mes_ref_final,
                     "antecipado": False,
                     "antecipado_por": None,
-                })
+                }
+                if definir_divisao_especifica:
+                    novo_lancamento["porcentagem_p1"] = float(
+                        porcentagem_especifica_p1
+                    )
+                dados["lancamentos"].append(novo_lancamento)
                 if salvar_dados(dados):
                     st.session_state.pop("lancamento_duplicado_pendente", None)
                     st.session_state["mensagem_sucesso_salvar"] = (
@@ -759,7 +973,7 @@ def render_lista():
         tipo_sel = st.selectbox("Tipo", ["Todos", "Despesa", "Receita"],
                                 key="lista_tipo_sel")
     with col4:
-        pessoa_sel = st.selectbox("Pessoa", ["Todas"] + PESSOAS + ["Não informado"],
+        pessoa_sel = st.selectbox("Pessoa", ["Todas"] + opcoes_pessoas + ["Não informado"],
                                 key="lista_pessoa_sel")
     with col5:
         class_sel = st.selectbox("Classificação", ["Todas"] + CLASSIFICACOES,
@@ -801,13 +1015,13 @@ def render_lista():
         # Se for "Todos", soma a renda de todos os meses que aparecem no filtro
         meses_unicos = df_f.apply(mes_ref_de, axis=1).unique()
         renda_mes_filtro = sum(
-            get_renda(dados, m, "Jeany") + get_renda(dados, m, "Rafael")
+            get_renda(dados, m, p1) + get_renda(dados, m, p2)
             for m in meses_unicos
         )
     else:
         renda_mes_filtro = (
-            get_renda(dados, mes_filtrado, "Jeany") +
-            get_renda(dados, mes_filtrado, "Rafael")
+            get_renda(dados, mes_filtrado, p1) +
+            get_renda(dados, mes_filtrado, p2)
         )
 
     saldo_correto = renda_mes_filtro - total_desp
@@ -974,15 +1188,35 @@ def render_lista():
                                    index=0 if lanc.get("classificacao", "Essencial") == "Essencial" else 1,
                                    key=f"edit_class_{edit_id}")
                 e_pessoa_val = lanc.get("pessoa", "Não informado")
-                opcoes_pessoa = PESSOAS + (["Não informado"] if e_pessoa_val == "Não informado" else [])
-                e_pessoa = st.selectbox("Para quem é o gasto", opcoes_pessoa,
-                                        index=opcoes_pessoa.index(e_pessoa_val)
-                                        if e_pessoa_val in opcoes_pessoa else 0,
+                opcoes_pessoa_edicao = opcoes_pessoas + (
+                    ["Não informado"] if e_pessoa_val == "Não informado" else []
+                )
+                e_pessoa = st.selectbox("Para quem é o gasto", opcoes_pessoa_edicao,
+                                        index=opcoes_pessoa_edicao.index(e_pessoa_val)
+                                        if e_pessoa_val in opcoes_pessoa_edicao else 0,
                                         key=f"edit_pessoa_{edit_id}")
+                definir_divisao_edicao = False
+                porcentagem_edicao_p1 = None
+                if e_tipo == "Despesa" and e_pessoa == opcao_conjunta:
+                    definir_divisao_edicao = st.checkbox(
+                        "Definir divisão específica para este gasto?",
+                        value=lanc.get("porcentagem_p1") is not None,
+                        key=f"edit_divisao_especifica_{edit_id}",
+                    )
+                    if definir_divisao_edicao:
+                        porcentagem_edicao_p1 = st.slider(
+                            f"Parte de {p1} (%)",
+                            min_value=0,
+                            max_value=100,
+                            value=min(
+                                max(int(lanc.get("porcentagem_p1", 50)), 0), 100
+                            ),
+                            key=f"edit_porcentagem_p1_{edit_id}",
+                        )
                 e_pagador_val = lanc.get("pagador", e_pessoa_val)
-                e_pagador = st.selectbox("Quem pagou", ["Jeany", "Rafael"],
-                                         index=["Jeany", "Rafael"].index(e_pagador_val)
-                                         if e_pagador_val in ["Jeany", "Rafael"] else 0,
+                e_pagador = st.selectbox("Quem pagou", opcoes_pagadores,
+                                         index=opcoes_pagadores.index(e_pagador_val)
+                                         if e_pagador_val in opcoes_pagadores else 0,
                                          key=f"edit_pagador_{edit_id}")
                 e_desc = st.text_input("Descrição", value=lanc["descricao"],
                                        key=f"edit_desc_{edit_id}")
@@ -997,10 +1231,10 @@ def render_lista():
                 if e_antecip:
                     antecipado_por_atual = lanc.get("antecipado_por") or e_pagador
                     index_antecipado_por = (
-                        ["Jeany", "Rafael"].index(antecipado_por_atual)
-                        if antecipado_por_atual in ["Jeany", "Rafael"] else 0
+                        opcoes_pagadores.index(antecipado_por_atual)
+                        if antecipado_por_atual in opcoes_pagadores else 0
                     )
-                    e_antecip_por = st.selectbox("Antecipado por", ["Jeany", "Rafael"],
+                    e_antecip_por = st.selectbox("Antecipado por", opcoes_pagadores,
                                                  index=index_antecipado_por,
                                                  key=f"edit_antecip_por_{edit_id}")
                 permite_mes_ref = (
@@ -1039,6 +1273,14 @@ def render_lista():
                         "valor": float(e_valor),
                     }
 
+                    def aplicar_divisao_especifica(lancamento):
+                        if definir_divisao_edicao and porcentagem_edicao_p1 is not None:
+                            lancamento["porcentagem_p1"] = float(
+                                porcentagem_edicao_p1
+                            )
+                        else:
+                            lancamento.pop("porcentagem_p1", None)
+
                     if aplicar_sequencia and lanc.get("grupo_parcela"):
                         grupo = lanc["grupo_parcela"]
                         parcela_editada = int(lanc["parcela_atual"])
@@ -1046,6 +1288,7 @@ def render_lista():
                             if (l.get("grupo_parcela") == grupo
                                     and int(l.get("parcela_atual") or 0) >= parcela_editada):
                                 l.update(campos_comuns)
+                                aplicar_divisao_especifica(l)
                                 if e_antecip:
                                     l["mes_referencia"] = (
                                         st.session_state.mes_referencia_global
@@ -1053,6 +1296,7 @@ def render_lista():
                     else:
                         lanc.update(campos_comuns)
                         lanc.update(campos_individuais)
+                        aplicar_divisao_especifica(lanc)
                         if permite_mes_ref and e_mes_ref:
                             lanc["mes_referencia"] = e_mes_ref
 
@@ -1097,7 +1341,7 @@ def render_renda():
 
     if novo_mes and len(novo_mes) == 7 and novo_mes[4] == "-":
         if novo_mes not in dados["rendas"]:
-            dados["rendas"][novo_mes] = {"Jeany": 0.0, "Rafael": 0.0}
+            dados["rendas"][novo_mes] = {p1: 0.0, p2: 0.0}
             if salvar_dados(dados):
                 st.success(f"Mês {novo_mes} adicionado.")
                 st.rerun()
@@ -1105,22 +1349,22 @@ def render_renda():
     st.divider()
 
     if mes_renda not in dados["rendas"]:
-        dados["rendas"][mes_renda] = {"Jeany": 0.0, "Rafael": 0.0}
+        dados["rendas"][mes_renda] = {p1: 0.0, p2: 0.0}
 
-    col_j, col_r = st.columns(2)
-    with col_j:
-        val_j = st.number_input(f"Renda Jeany em {mes_renda} (R$)",
+    col_p1, col_p2 = st.columns(2)
+    with col_p1:
+        val_p1 = st.number_input(f"Renda {p1} em {mes_renda} (R$)",
                                 min_value=0.0, step=50.0, format="%.2f",
-                                value=float(dados["rendas"][mes_renda].get("Jeany", 0.0)),
-                                key=f"renda_j_{mes_renda}")
-    with col_r:
-        val_r = st.number_input(f"Renda Rafael em {mes_renda} (R$)",
+                                value=float(dados["rendas"][mes_renda].get(p1, 0.0)),
+                                key=f"renda_p1_{mes_renda}")
+    with col_p2:
+        val_p2 = st.number_input(f"Renda {p2} em {mes_renda} (R$)",
                                 min_value=0.0, step=50.0, format="%.2f",
-                                value=float(dados["rendas"][mes_renda].get("Rafael", 0.0)),
-                                key=f"renda_r_{mes_renda}")
+                                value=float(dados["rendas"][mes_renda].get(p2, 0.0)),
+                                key=f"renda_p2_{mes_renda}")
 
     if st.button("💾 Salvar renda", type="primary", key="btn_salvar_renda"):
-        dados["rendas"][mes_renda] = {"Jeany": val_j, "Rafael": val_r}
+        dados["rendas"][mes_renda] = {p1: val_p1, p2: val_p2}
         if salvar_dados(dados):
             st.success(f"Renda de {mes_renda} salva.")
             st.rerun()
@@ -1129,9 +1373,9 @@ def render_renda():
     st.write("**Histórico de rendas cadastradas:**")
     if dados["rendas"]:
         rendas_df = pd.DataFrame([
-            {"Mês": k, "Jeany": fmt_moeda(v.get("Jeany", 0)),
-             "Rafael": fmt_moeda(v.get("Rafael", 0)),
-             "Total": fmt_moeda(v.get("Jeany", 0) + v.get("Rafael", 0))}
+            {"Mês": k, p1: fmt_moeda(v.get(p1, 0)),
+             p2: fmt_moeda(v.get(p2, 0)),
+             "Total": fmt_moeda(v.get(p1, 0) + v.get(p2, 0))}
             for k, v in sorted(dados["rendas"].items(), reverse=True)
         ])
         st.dataframe(rendas_df, use_container_width=True, hide_index=True)
@@ -1142,6 +1386,25 @@ def render_categorias():
                   "Gerencie as categorias usadas para classificar os lançamentos. "
                   "Use ⬆️/⬇️ para mudar a ordem (a ordem vale para todos os menus do app).")
 
+    st.subheader("👥 Membros do Workspace")
+    with st.form("form_membros_workspace"):
+        membro1_novo = st.text_input("Membro 1", value=p1, key="membro_workspace_1")
+        membro2_novo = st.text_input("Membro 2", value=p2, key="membro_workspace_2")
+        salvar_membros = st.form_submit_button("💾 Salvar membros", type="primary")
+    if salvar_membros:
+        membro1_novo = membro1_novo.strip()
+        membro2_novo = membro2_novo.strip()
+        if not membro1_novo or not membro2_novo:
+            st.error("Informe os nomes dos dois membros.")
+        elif membro1_novo.casefold() == membro2_novo.casefold():
+            st.error("Os nomes dos membros devem ser diferentes.")
+        else:
+            renomear_membros_dados(dados, (p1, p2), (membro1_novo, membro2_novo))
+            dados["membros"] = [membro1_novo, membro2_novo]
+            if salvar_dados(dados):
+                st.rerun()
+
+    st.divider()
     with st.form("nova_cat"):
         c1, c2 = st.columns([3, 1])
         nova = c1.text_input("Nova categoria", placeholder="Ex: Pets", key="nova_cat_input")
@@ -1267,7 +1530,43 @@ def render_orcamentos():
 
 def render_acerto():
     cabecalho_aba("⚖️", "Acerto de Contas",
-                  "Gastos conjuntos divididos 50/50. Veja quem deve transferir para quem.")
+                  f"Configure como dividir gastos conjuntos entre {p1} e {p2}. "
+                  "O resultado mostra quem deve transferir para quem.")
+
+    modos_divisao = {
+        "Padrão (50% / 50%)": "50/50",
+        "Proporcional à Renda do Mês": "proporcional",
+        "Personalizada (Porcentagem manual)": "manual",
+    }
+    labels_modo = {valor: label for label, valor in modos_divisao.items()}
+    chave_modo_divisao = f"modo_divisao_{CURRENT_WORKSPACE_ID}"
+    st.session_state.setdefault(
+        chave_modo_divisao,
+        labels_modo.get(dados["modo_divisao_padrao"], "Padrão (50% / 50%)"),
+    )
+    st.selectbox(
+        "Proporção das despesas conjuntas",
+        options=list(modos_divisao),
+        key=chave_modo_divisao,
+        on_change=salvar_preferencia_divisao,
+        args=("modo_divisao_padrao", chave_modo_divisao),
+    )
+    modo_divisao_selecionado = modos_divisao[st.session_state[chave_modo_divisao]]
+    if modo_divisao_selecionado == "manual":
+        chave_porcentagem_manual = f"porcentagem_manual_{CURRENT_WORKSPACE_ID}"
+        st.session_state.setdefault(
+            chave_porcentagem_manual,
+            float(dados["porcentagem_manual_p1"]),
+        )
+        st.slider(
+            f"Parte de {p1} (%)",
+            min_value=0.0,
+            max_value=100.0,
+            step=1.0,
+            key=chave_porcentagem_manual,
+            on_change=salvar_preferencia_divisao,
+            args=("porcentagem_manual_p1", chave_porcentagem_manual),
+        )
 
     df = lancamentos_df(dados)
     if df.empty:
@@ -1312,46 +1611,48 @@ def render_acerto():
         return d
 
     df_ac = filtrar_acerto(df)
-    res = calcular_acerto(df_ac, divisao_conjunta=0.5)
+    res = calcular_acerto(
+        df_ac, p1, p2, opcao_conjunta, dados, divisao_conjunta=0.5
+    )
 
     st.divider()
     c1, c2, c3 = st.columns(3)
-    c1.metric("👤 Jeany pagou", fmt_moeda(res["pago"]["Jeany"]))
-    c2.metric("👤 Rafael pagou", fmt_moeda(res["pago"]["Rafael"]))
-    c3.metric("Total pago", fmt_moeda(res["pago"]["Jeany"] + res["pago"]["Rafael"]))
+    c1.metric(f"👤 {p1} pagou", fmt_moeda(res["pago"][p1]))
+    c2.metric(f"👤 {p2} pagou", fmt_moeda(res["pago"][p2]))
+    c3.metric("Total pago", fmt_moeda(res["pago"][p1] + res["pago"][p2]))
     c4, c5, c6 = st.columns(3)
-    c4.metric("🧾 Jeany consumiu", fmt_moeda(res["consumido"]["Jeany"]))
-    c5.metric("🧾 Rafael consumiu", fmt_moeda(res["consumido"]["Rafael"]))
-    c6.metric("Total consumo", fmt_moeda(res["consumido"]["Jeany"] + res["consumido"]["Rafael"]))
+    c4.metric(f"🧾 {p1} consumiu", fmt_moeda(res["consumido"][p1]))
+    c5.metric(f"🧾 {p2} consumiu", fmt_moeda(res["consumido"][p2]))
+    c6.metric("Total consumo", fmt_moeda(res["consumido"][p1] + res["consumido"][p2]))
 
     st.divider()
     st.subheader("💸 Resultado do acerto")
-    saldo_j = res["saldo"]["Jeany"]
-    saldo_r = res["saldo"]["Rafael"]
+    saldo_p1 = res["saldo"][p1]
+    saldo_p2 = res["saldo"][p2]
 
-    colj, colr = st.columns(2)
-    with colj:
-        if saldo_j >= 0:
-            st.success(f"**Jeany tem a receber**\n\n{fmt_moeda(saldo_j)}")
+    col_p1, col_p2 = st.columns(2)
+    with col_p1:
+        if saldo_p1 >= 0:
+            st.success(f"**{p1} tem a receber**\n\n{fmt_moeda(saldo_p1)}")
         else:
-            st.error(f"**Jeany deve transferir**\n\n{fmt_moeda(abs(saldo_j))}")
-    with colr:
-        if saldo_r >= 0:
-            st.success(f"**Rafael tem a receber**\n\n{fmt_moeda(saldo_r)}")
+            st.error(f"**{p1} deve transferir**\n\n{fmt_moeda(abs(saldo_p1))}")
+    with col_p2:
+        if saldo_p2 >= 0:
+            st.success(f"**{p2} tem a receber**\n\n{fmt_moeda(saldo_p2)}")
         else:
-            st.error(f"**Rafael deve transferir**\n\n{fmt_moeda(abs(saldo_r))}")
+            st.error(f"**{p2} deve transferir**\n\n{fmt_moeda(abs(saldo_p2))}")
 
-    if abs(saldo_j) < 0.01:
+    if abs(saldo_p1) < 0.01:
         st.info("🎉 Tudo certo! Ninguém precisa transferir nada.")
-    elif saldo_j > 0:
-        st.markdown(f"### ➡️ **Rafael deve transferir {fmt_moeda(saldo_j)} para Jeany**")
+    elif saldo_p1 > 0:
+        st.markdown(f"### ➡️ **{p2} deve transferir {fmt_moeda(saldo_p1)} para {p1}**")
     else:
-        st.markdown(f"### ➡️ **Jeany deve transferir {fmt_moeda(abs(saldo_j))} para Rafael**")
+        st.markdown(f"### ➡️ **{p1} deve transferir {fmt_moeda(abs(saldo_p1))} para {p2}**")
 
-    if abs(saldo_j) >= 0.01:
-        devedor = "Rafael" if saldo_j > 0 else "Jeany"
-        credor = "Jeany" if saldo_j > 0 else "Rafael"
-        valor_acerto = abs(saldo_j)
+    if abs(saldo_p1) >= 0.01:
+        devedor = p2 if saldo_p1 > 0 else p1
+        credor = p1 if saldo_p1 > 0 else p2
+        valor_acerto = abs(saldo_p1)
         with st.expander("📝 Registrar este acerto no histórico"):
             mes_acerto_label = (mes_acerto_especifico if periodo_acerto == "Mês específico"
                                 else (mes_global if periodo_acerto == "Próximo mês"
@@ -1425,7 +1726,7 @@ def render_acerto():
 
 def render_acertos_pendentes():
     cabecalho_aba("✅", "Histórico de Acertos",
-                  "Acompanhe as transferências pendentes e já realizadas entre Jeany e Rafael.")
+                  f"Acompanhe as transferências pendentes e já realizadas entre {p1} e {p2}.")
 
     if not dados["acertos"]:
         st.info("Nenhum acerto registrado ainda.")
@@ -1498,7 +1799,7 @@ def render_relatorios():
                                key="rel_periodo_sel")
     with col_pes:
         pessoa_filtro = st.selectbox("Pessoa (relatórios)",
-                                     ["Todas"] + PESSOAS + ["Não informado"],
+                                     ["Todas"] + opcoes_pessoas + ["Não informado"],
                                      key="rel_pessoa_sel")
     with col_class:
         class_filtro = st.selectbox("Classificação", ["Todas"] + CLASSIFICACOES,
@@ -1569,15 +1870,15 @@ def render_relatorios():
         # fallback: usa o mês global quando o filtro está vazio
         meses_no_filtro = {st.session_state.mes_referencia_global}
 
-    renda_j = sum(get_renda(dados, m, "Jeany") for m in meses_no_filtro)
-    renda_r = sum(get_renda(dados, m, "Rafael") for m in meses_no_filtro)
-    renda = renda_j + renda_r
+    renda_p1 = sum(get_renda(dados, m, p1) for m in meses_no_filtro)
+    renda_p2 = sum(get_renda(dados, m, p2) for m in meses_no_filtro)
+    renda = renda_p1 + renda_p2
 
     # Se filtrou por pessoa, usa só a renda dela no saldo
-    if pessoa_filtro == "Jeany":
-        renda_para_saldo = renda_j
-    elif pessoa_filtro == "Rafael":
-        renda_para_saldo = renda_r
+    if pessoa_filtro == p1:
+        renda_para_saldo = renda_p1
+    elif pessoa_filtro == p2:
+        renda_para_saldo = renda_p2
     else:
         renda_para_saldo = renda
 
@@ -1585,7 +1886,7 @@ def render_relatorios():
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("💸 Despesas", fmt_moeda(desp))
     c2.metric("💰 Renda", fmt_moeda(renda),
-              help=f"Jeany: {fmt_moeda(renda_j)} | Rafael: {fmt_moeda(renda_r)}")
+              help=f"{p1}: {fmt_moeda(renda_p1)} | {p2}: {fmt_moeda(renda_p2)}")
     c3.metric("📊 Saldo", fmt_moeda(renda_para_saldo - desp),
               help=f"Renda ({fmt_moeda(renda_para_saldo)}) − Despesas ({fmt_moeda(desp)})")
     c4.metric("📅 Média diária", fmt_moeda(desp / dias))
@@ -1600,37 +1901,37 @@ def render_relatorios():
     st.caption("Usa a renda cadastrada na aba 💰 Renda.")
 
     if periodo == "Mês específico" and mes_especifico:
-        renda_j = get_renda(dados, mes_especifico, "Jeany")
-        renda_r = get_renda(dados, mes_especifico, "Rafael")
+        renda_p1 = get_renda(dados, mes_especifico, p1)
+        renda_p2 = get_renda(dados, mes_especifico, p2)
     elif periodo == "Próximo mês":
-        renda_j = get_renda(dados, mes_global, "Jeany")
-        renda_r = get_renda(dados, mes_global, "Rafael")
+        renda_p1 = get_renda(dados, mes_global, p1)
+        renda_p2 = get_renda(dados, mes_global, p2)
     elif periodo == "Este mês":
         mes_alvo = hoje.strftime("%Y-%m")
-        renda_j = get_renda(dados, mes_alvo, "Jeany")
-        renda_r = get_renda(dados, mes_alvo, "Rafael")
+        renda_p1 = get_renda(dados, mes_alvo, p1)
+        renda_p2 = get_renda(dados, mes_alvo, p2)
     else:
-        renda_j = renda_r = 0.0
+        renda_p1 = renda_p2 = 0.0
 
-    if renda_j > 0 or renda_r > 0:
+    if renda_p1 > 0 or renda_p2 > 0:
         df_desp = df_f[df_f["tipo"] == "despesa"]
-        desp_j = df_desp[df_desp["pagador"] == "Jeany"]["valor"].sum()
-        desp_r = df_desp[df_desp["pagador"] == "Rafael"]["valor"].sum()
+        desp_p1 = df_desp[df_desp["pagador"] == p1]["valor"].sum()
+        desp_p2 = df_desp[df_desp["pagador"] == p2]["valor"].sum()
         col_a, col_b = st.columns(2)
         with col_a:
-            st.markdown("**👤 Jeany**")
-            st.write(f"Renda: {fmt_moeda(renda_j)}")
-            st.write(f"Despesas pagas: {fmt_moeda(desp_j)}")
-            eco = renda_j - desp_j
+            st.markdown(f"**👤 {p1}**")
+            st.write(f"Renda: {fmt_moeda(renda_p1)}")
+            st.write(f"Despesas pagas: {fmt_moeda(desp_p1)}")
+            eco = renda_p1 - desp_p1
             st.metric("Economia líquida", fmt_moeda(eco),
-                      delta=f"{(eco/renda_j*100):.1f}%" if renda_j > 0 else None)
+                      delta=f"{(eco/renda_p1*100):.1f}%" if renda_p1 > 0 else None)
         with col_b:
-            st.markdown("**👤 Rafael**")
-            st.write(f"Renda: {fmt_moeda(renda_r)}")
-            st.write(f"Despesas pagas: {fmt_moeda(desp_r)}")
-            eco = renda_r - desp_r
+            st.markdown(f"**👤 {p2}**")
+            st.write(f"Renda: {fmt_moeda(renda_p2)}")
+            st.write(f"Despesas pagas: {fmt_moeda(desp_p2)}")
+            eco = renda_p2 - desp_p2
             st.metric("Economia líquida", fmt_moeda(eco),
-                      delta=f"{(eco/renda_r*100):.1f}%" if renda_r > 0 else None)
+                      delta=f"{(eco/renda_p2*100):.1f}%" if renda_p2 > 0 else None)
     else:
         st.info("Cadastre a renda mensal na aba 💰 Renda para ver a economia líquida.")
 
@@ -1725,7 +2026,7 @@ def render_relatorios():
             for m in meses_graf:
                 rendas_rows.append({
                     "mes": m,
-                    "Renda": get_renda(dados, m, "Jeany") + get_renda(dados, m, "Rafael")
+                    "Renda": get_renda(dados, m, p1) + get_renda(dados, m, p2)
                 })
             agrup_renda = pd.DataFrame(rendas_rows)
 
@@ -1820,19 +2121,19 @@ def render_projecao():
         sub = parcelas[parcelas["mes_referencia"] == m]
         dados_proj.append({
             "Mês": m, "Total": sub["valor"].sum(),
-            "Jeany": sub[sub["pagador"] == "Jeany"]["valor"].sum(),
-            "Rafael": sub[sub["pagador"] == "Rafael"]["valor"].sum()
+            p1: sub[sub["pagador"] == p1]["valor"].sum(),
+            p2: sub[sub["pagador"] == p2]["valor"].sum()
         })
 
     df_proj = pd.DataFrame(dados_proj)
     df_show = df_proj.copy()
     df_show["Mês"] = df_show["Mês"].apply(lambda m: f"{m[5:]}/{m[:4]}")
     df_show["Total"] = df_show["Total"].apply(fmt_moeda)
-    df_show["Jeany"] = df_show["Jeany"].apply(fmt_moeda)
-    df_show["Rafael"] = df_show["Rafael"].apply(fmt_moeda)
+    df_show[p1] = df_show[p1].apply(fmt_moeda)
+    df_show[p2] = df_show[p2].apply(fmt_moeda)
     st.dataframe(df_show, use_container_width=True, hide_index=True)
 
-    fig = px.bar(df_proj, x="Mês", y=["Jeany", "Rafael"], barmode="stack",
+    fig = px.bar(df_proj, x="Mês", y=[p1, p2], barmode="stack",
                  title=f"Comprometimento futuro ({meses_futuros} meses)")
     fig.update_layout(yaxis_title="R$")
     st.plotly_chart(fig, use_container_width=True, key="proj_bar")
@@ -1860,7 +2161,7 @@ def render_financiamentos():
                                         step=1, key="fin_prazo_input")
             fin_pagas = st.number_input("Parcelas já pagas", min_value=0, value=0,
                                         step=1, key="fin_pagas_input")
-            fin_pessoa = st.selectbox("Responsável", PESSOAS, key="fin_pessoa_input")
+            fin_pessoa = st.selectbox("Responsável", opcoes_pessoas, key="fin_pessoa_input")
         if st.form_submit_button("➕ Adicionar financiamento", type="primary"):
             if fin_desc and fin_valor_total > 0:
                 dados["financiamentos"].append({
@@ -2045,8 +2346,8 @@ def render_importar():
                         continue
 
                     desc = str(row.get(col_desc, "—"))[:80]
-                    pessoa_raw = str(row.get(col_pessoa, "Jeany e Rafael")).strip()
-                    pessoa = pessoa_raw if pessoa_raw in ["Jeany", "Rafael"] else "Jeany e Rafael"
+                    pessoa_raw = str(row.get(col_pessoa, opcao_conjunta)).strip()
+                    pessoa = pessoa_raw if pessoa_raw in opcoes_pagadores else opcao_conjunta
 
                     n_parc = row.get(col_parc, 1)
                     try:
@@ -2064,7 +2365,7 @@ def render_importar():
                         classificacao = "Essencial"
 
                     categoria = "Importado"
-                    pagador = "Rafael" if pessoa == "Jeany e Rafael" else pessoa
+                    pagador = p2 if pessoa == opcao_conjunta else pessoa
 
                     if n_parc > 1:
                         grupo_id = str(uuid.uuid4())
@@ -2118,9 +2419,9 @@ def resumo_topo():
         desp_mes = df_mes[df_mes["tipo"] == "despesa"]["valor"].sum()
 
         # 💰 Renda do mês (vinda da aba Renda) — substitui "Receitas do mês"
-        renda_j = get_renda(dados, mes_ref, "Jeany")
-        renda_r = get_renda(dados, mes_ref, "Rafael")
-        renda_mes = renda_j + renda_r
+        renda_p1 = get_renda(dados, mes_ref, p1)
+        renda_p2 = get_renda(dados, mes_ref, p2)
+        renda_mes = renda_p1 + renda_p2
 
         pendentes = [a for a in dados["acertos"] if a["status"] == "Pendente"]
         total_pend = sum(a["valor"] for a in pendentes)
@@ -2128,7 +2429,7 @@ def resumo_topo():
         c1, c2, c3 = st.columns(3) # Mudei para 3 colunas
         c1.metric("💸 Despesas do mês", fmt_moeda(desp_mes))
         c2.metric("💰 Renda do mês", fmt_moeda(renda_mes),
-                  help=f"Jeany: {fmt_moeda(renda_j)} | Rafael: {fmt_moeda(renda_r)}")
+                  help=f"{p1}: {fmt_moeda(renda_p1)} | {p2}: {fmt_moeda(renda_p2)}")
         c3.metric("⏳ Acertos pendentes",
                   f"{len(pendentes)}" if len(pendentes) == 0
                   else f"{len(pendentes)} ({fmt_moeda(total_pend)})")
