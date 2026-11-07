@@ -1481,13 +1481,26 @@ def render_orcamentos():
                              format_func=lambda m: f"{m[5:]}/{m[:4]}",
                              key="orc_mes_sel")
 
-    st.markdown("#### 🎯 Meta total de despesa")
-    meta_atual = get_meta(dados, mes_atual)
-    nova_meta = st.number_input(f"Meta de despesa total para {mes_atual} (R$)",
-                                min_value=0.0, step=100.0, value=meta_atual,
-                                format="%.2f", key=f"meta_{mes_atual}")
-    if nova_meta != meta_atual:
-        dados["metas"].setdefault(mes_atual, {})["despesa_total"] = nova_meta
+    orcamentos_alterados = False
+    for cat in dados["categorias"]:
+        valor_orcamento = float(
+            st.session_state.get(
+                f"orc_{cat}", dados["orcamentos"].get(cat, 0.0)
+            )
+        )
+        if valor_orcamento != float(dados["orcamentos"].get(cat, 0.0)):
+            dados["orcamentos"][cat] = valor_orcamento
+            orcamentos_alterados = True
+
+    meta_total = sum(
+        float(dados["orcamentos"].get(cat, 0.0))
+        for cat in dados["categorias"]
+    )
+    meta_mes = dados["metas"].setdefault(mes_atual, {})
+    if float(meta_mes.get("despesa_total", 0.0)) != meta_total:
+        meta_mes["despesa_total"] = meta_total
+        orcamentos_alterados = True
+    if orcamentos_alterados:
         salvar_dados(dados)
 
     if not df.empty:
@@ -1496,19 +1509,100 @@ def render_orcamentos():
     else:
         df_mes = pd.DataFrame()
 
-    if nova_meta > 0 and not df_mes.empty:
-        gasto_total = df_mes["valor"].sum()
-        pct = gasto_total / nova_meta
-        restante = nova_meta - gasto_total
-        cor = "🟢" if pct < 0.8 else ("🟡" if pct < 1.0 else "🔴")
-        st.markdown(f"**{cor} Gasto total: {fmt_moeda(gasto_total)}** de {fmt_moeda(nova_meta)} — "
-                    + (f"sobrou {fmt_moeda(restante)}" if restante >= 0
-                       else f"excedeu {fmt_moeda(abs(restante))}"))
-        st.progress(min(pct, 1.0))
+    gasto_total = float(df_mes["valor"].sum()) if not df_mes.empty else 0.0
+    saldo_total = meta_total - gasto_total
+    texto_saldo = (
+        f"Saldo restante: {fmt_moeda(saldo_total)}"
+        if saldo_total >= 0
+        else f"Excedido em: {fmt_moeda(abs(saldo_total))}"
+    )
+
+    st.markdown(
+        """
+        <style>
+        .orcamento-resumo {
+            background: #1f2937;
+            border: 1px solid #374151;
+            border-radius: 12px;
+            padding: 16px 18px;
+            height: 100%;
+        }
+        .orcamento-resumo-label {
+            color: #9ca3af;
+            font-size: 0.85rem;
+            margin-bottom: 6px;
+        }
+        .orcamento-resumo-valor {
+            color: #f9fafb;
+            font-size: 1.35rem;
+            font-weight: 700;
+        }
+        .orcamento-card {
+            background: #1f2937;
+            border: 1px solid #374151;
+            border-radius: 12px;
+            padding: 14px 16px;
+            margin: 4px 0 12px;
+        }
+        .orcamento-card-titulo {
+            color: #f9fafb;
+            font-size: 1rem;
+            font-weight: 700;
+            margin-bottom: 10px;
+        }
+        .orcamento-card-detalhes {
+            color: #d1d5db;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 18px;
+            font-size: 0.85rem;
+            margin-bottom: 10px;
+        }
+        .orcamento-card-detalhes strong {
+            color: #f9fafb;
+        }
+        .orcamento-barra-fundo {
+            background: #374151;
+            border-radius: 999px;
+            height: 10px;
+            overflow: hidden;
+            width: 100%;
+        }
+        .orcamento-barra {
+            border-radius: 999px;
+            height: 100%;
+        }
+        .orcamento-sem-limite {
+            background: #1f2937;
+            border: 1px solid #374151;
+            border-radius: 12px;
+            color: #9ca3af;
+            font-size: 0.9rem;
+            padding: 14px 16px;
+            margin: 4px 0 12px;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown("#### 🎯 Meta total de despesa")
+    resumo_colunas = st.columns(3)
+    for coluna, rotulo, valor in (
+        (resumo_colunas[0], "Limites configurados", fmt_moeda(meta_total)),
+        (resumo_colunas[1], "Gasto total realizado", fmt_moeda(gasto_total)),
+        (resumo_colunas[2], "Saldo da meta", texto_saldo),
+    ):
+        coluna.markdown(
+            f'<div class="orcamento-resumo">'
+            f'<div class="orcamento-resumo-label">{rotulo}</div>'
+            f'<div class="orcamento-resumo-valor">{valor}</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
     st.divider()
 
     for cat in dados["categorias"]:
-        c1, c2, c3 = st.columns([2, 2, 3])
+        c1, c2, c3 = st.columns([2, 2, 5])
         c1.write(f"**{cat}**")
         valor_atual = float(dados["orcamentos"].get(cat, 0))
         novo_valor = c2.number_input(f"Limite {cat}", min_value=0.0, step=10.0,
@@ -1516,19 +1610,49 @@ def render_orcamentos():
                                      label_visibility="collapsed", format="%.2f")
         if novo_valor != valor_atual:
             dados["orcamentos"][cat] = novo_valor
+            dados["metas"].setdefault(mes_atual, {})["despesa_total"] = sum(
+                float(dados["orcamentos"].get(categoria, 0.0))
+                for categoria in dados["categorias"]
+            )
             salvar_dados(dados)
-        if novo_valor > 0 and not df_mes.empty:
-            gasto = df_mes[df_mes["categoria"] == cat]["valor"].sum()
+        if novo_valor > 0:
+            gasto = float(df_mes[df_mes["categoria"] == cat]["valor"].sum())
             pct = gasto / novo_valor
-            cor = "🟢" if pct < 0.8 else ("🟡" if pct < 1.0 else "🔴")
             restante = novo_valor - gasto
-            c3.markdown(f"**{cor} {fmt_moeda(gasto)}** — de {fmt_moeda(novo_valor)}")
-            texto_barra = f"{pct*100:.0f}% — " + (
-                f"sobrou {fmt_moeda(restante)}" if restante >= 0
-                else f"excedeu {fmt_moeda(abs(restante))}")
-            c3.progress(min(pct, 1.0), text=texto_barra)
-        elif novo_valor == 0:
-            c3.caption("Sem limite definido")
+            cor_barra = (
+                "#2ecc71" if pct <= 0.8
+                else "#f1c40f" if pct <= 1.0
+                else "#e74c3c"
+            )
+            texto_restante = (
+                f"Sobrou {fmt_moeda(restante)}"
+                if restante >= 0
+                else f"Excedeu {fmt_moeda(abs(restante))}"
+            )
+            largura_barra = min(max(pct * 100, 0.0), 100.0)
+            c3.markdown(
+                f'<div class="orcamento-card">'
+                f'<div class="orcamento-card-titulo">{html_escape(str(cat))}</div>'
+                f'<div class="orcamento-card-detalhes">'
+                f'<span>Gasto: <strong>{fmt_moeda(gasto)}</strong></span>'
+                f'<span>Limite: <strong>{fmt_moeda(novo_valor)}</strong></span>'
+                f'<span><strong>{pct * 100:.1f}%</strong> consumido</span>'
+                f'<span>{texto_restante}</span>'
+                "</div>"
+                '<div class="orcamento-barra-fundo">'
+                f'<div class="orcamento-barra" style="width: {largura_barra:.2f}%; '
+                f'background-color: {cor_barra};"></div>'
+                "</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+        else:
+            c3.markdown(
+                f'<div class="orcamento-sem-limite">'
+                f'{html_escape(str(cat))} — Sem limite definido'
+                "</div>",
+                unsafe_allow_html=True,
+            )
 
 
 def render_acerto():
