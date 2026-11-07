@@ -1424,9 +1424,14 @@ def render_categorias():
     st.write("**Categorias existentes (na ordem em que aparecem nos menus):**")
 
     total = len(dados["categorias"])
+    categoria_em_edicao = st.session_state.get("categoria_em_edicao")
+    if categoria_em_edicao not in dados["categorias"]:
+        categoria_em_edicao = None
+        st.session_state.pop("categoria_em_edicao", None)
+
     for i, cat in enumerate(list(dados["categorias"])):
-        # layout: [nome] [⬆️] [⬇️] [🗑️]
-        c1, c2, c3, c4 = st.columns([4, 0.6, 0.6, 1])
+        # layout: [nome] [⬆️] [⬇️] [✏️] [🗑️]
+        c1, c2, c3, c4, c5 = st.columns([4, 0.6, 0.6, 0.6, 1])
         c1.write(f"**{i+1}.** 🏷️ {cat}")
 
         # Botão subir
@@ -1453,8 +1458,43 @@ def render_categorias():
             if salvar_dados(dados):
                 st.rerun()
 
+        if c4.button("✏️", key=f"cat_edit_{cat}", help="Editar categoria"):
+            st.session_state["categoria_em_edicao"] = cat
+            categoria_em_edicao = cat
+
+        if categoria_em_edicao == cat:
+            with st.form(f"form_editar_categoria_{i}"):
+                novo_nome = st.text_input("Novo nome da categoria", value=cat)
+                salvar_edicao = st.form_submit_button("💾 Salvar alteração")
+
+            if salvar_edicao:
+                novo_nome = novo_nome.strip()
+                nomes_existentes = {
+                    categoria.strip().casefold()
+                    for categoria in dados["categorias"]
+                    if categoria != cat
+                }
+                if not novo_nome:
+                    st.error("O nome da categoria não pode ficar em branco.")
+                elif novo_nome.casefold() in nomes_existentes:
+                    st.error("Já existe uma categoria com esse nome.")
+                elif novo_nome != cat:
+                    indice = dados["categorias"].index(cat)
+                    dados["categorias"][indice] = novo_nome
+                    if cat in dados["orcamentos"]:
+                        dados["orcamentos"][novo_nome] = dados["orcamentos"].pop(cat)
+                    for lancamento in dados["lancamentos"]:
+                        if lancamento.get("categoria") == cat:
+                            lancamento["categoria"] = novo_nome
+                    if salvar_dados(dados):
+                        st.session_state.pop("categoria_em_edicao", None)
+                        st.rerun()
+                else:
+                    st.session_state.pop("categoria_em_edicao", None)
+                    st.rerun()
+
         # Botão excluir
-        if c4.button("🗑️ Excluir", key=f"cat_del_{cat}"):
+        if c5.button("🗑️ Excluir", key=f"cat_del_{cat}"):
             dados["categorias"].remove(cat)
             dados["orcamentos"].pop(cat, None)
             if salvar_dados(dados):
