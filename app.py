@@ -14,6 +14,7 @@ import pytz
 from html import escape as html_escape
 import firebase_admin
 from firebase_admin import credentials, firestore
+from crypto_utils import criptografar_dados, descriptografar_dados
 
 st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
 
@@ -413,8 +414,10 @@ def carregar_dados():
         st.session_state["workspace_id"]
     )
     snapshot = referencia.get()
-    dados = snapshot.to_dict() if snapshot.exists else None
-    if not dados:
+    dados_raw = snapshot.to_dict() if snapshot.exists else None
+    if dados_raw and "payload" in dados_raw:
+        dados = descriptografar_dados(dados_raw["payload"])
+    else:
         dados = dados_iniciais()
     membros_ausentes = "membros" not in dados
     dados.setdefault("lancamentos", [])
@@ -466,9 +469,10 @@ def carregar_dados():
 
 def salvar_dados(dados):
     try:
+        conteudo_criptografado = criptografar_dados(dados)
         db.collection("workspaces").document(
             st.session_state["workspace_id"]
-        ).set(dados)
+        ).set({"payload": conteudo_criptografado})
         return True
     except Exception as e:
         st.error(f"Erro ao salvar no Firestore: {e}")

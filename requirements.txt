@@ -2,8 +2,10 @@ streamlit>=1.49.0
 pandas
 plotly
 pytz
+requests
 google-auth
 google-auth-oauthlib
 google-genai
 openpyxl
 firebase-admin
+cryptography
