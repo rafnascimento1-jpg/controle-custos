@@ -415,10 +415,7 @@ def carregar_dados():
     )
     snapshot = referencia.get()
     dados_raw = snapshot.to_dict() if snapshot.exists else None
-    if dados_raw and "payload" in dados_raw:
-        dados = descriptografar_dados(dados_raw["payload"])
-    else:
-        dados = dados_iniciais()
+    dados = descriptografar_dados(dados_raw)
     membros_ausentes = "membros" not in dados
     dados.setdefault("lancamentos", [])
     dados.setdefault("categorias", CATEGORIAS_PADRAO.copy())
