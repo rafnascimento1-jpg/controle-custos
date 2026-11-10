@@ -19,6 +19,10 @@ from crypto_utils import criptografar_dados, descriptografar_dados
 st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
 
 # ======================= CONFIG =======================
+px.defaults.template = "plotly_dark"
+px.defaults.color_discrete_sequence = [
+    "#10b981", "#60a5fa", "#f59e0b", "#a78bfa", "#f87171", "#22d3ee"
+]
 FUSO = pytz.timezone('America/Sao_Paulo')
 
 CATEGORIAS_PADRAO = ["Alimentação", "Transporte", "Moradia", "Lazer",
@@ -129,50 +133,82 @@ def obter_workspace_usuario(user_uid):
 
     return workspace_id
 
-# ⚡ CSS com cores fixas (tema escuro)
+# Tema Dark Slate com acentos Emerald.
 st.markdown("""
 <style>
+:root {
+    color-scheme: dark;
+    --slate-bg: #0f172a;
+    --slate-surface: #1e293b;
+    --slate-border: #334155;
+    --slate-text: #f8fafc;
+    --slate-muted: #94a3b8;
+    --emerald: #10b981;
+    --emerald-hover: #059669;
+}
+.stApp {
+    background-color: var(--slate-bg);
+    color: var(--slate-text);
+}
+[data-testid="stHeader"] {
+    background-color: rgba(15, 23, 42, 0.88);
+}
+[data-testid="stSidebar"] {
+    background-color: #111c31;
+    border-right: 1px solid var(--slate-border);
+}
+[data-testid="stSidebar"] > div:first-child {
+    background-color: transparent;
+}
 .main-title {
     font-size: 2.2rem !important;
     font-weight: 700 !important;
-    color: #e8eaed !important;
+    color: var(--slate-text) !important;
     margin-bottom: 0 !important;
     display: inline-block !important;
 }
 .subtitle {
-    opacity: 0.7;
+    color: var(--slate-muted);
     font-size: 0.9rem;
     margin-top: -5px;
-    margin-bottom: 20px;
+    margin-bottom: 1.25rem;
 }
 [data-testid="stMetric"] {
-    background-color: #1e1f22;
-    border: 1px solid #2d2f34;
-    padding: 14px 18px;
-    border-radius: 10px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    background-color: var(--slate-surface);
+    border: 1px solid var(--slate-border);
+    padding: 1rem 1.15rem;
+    border-radius: 12px;
+    box-shadow: 0 4px 14px rgba(2, 6, 23, 0.16);
     overflow: visible !important;
     min-width: 0 !important;
+    min-height: 7rem;
 }
 [data-testid="stMetricLabel"] {
-    font-size: 0.85rem;
-    color: #9aa0a6;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--slate-muted);
     white-space: normal !important;
+    line-height: 1.4;
 }
 [data-testid="stMetricValue"] {
-    font-size: 1.4rem;
-    color: #e8eaed;
+    font-size: clamp(1.25rem, 2vw, 1.65rem);
+    font-weight: 650;
+    color: var(--slate-text);
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
-    line-height: 1.1 !important;
+    line-height: 1.25 !important;
+    margin-top: 0.15rem;
+}
+[data-testid="stMetricDelta"] {
+    font-size: 0.8rem;
 }
 .stButton > button {
     box-sizing: border-box;
-    border-radius: 8px;
-    font-weight: 500;
-    min-height: 2.75rem;
-    padding: 0.45rem clamp(0.35rem, 2vw, 0.7rem);
+    border-radius: 9px;
+    font-weight: 550;
+    min-height: 2.6rem;
+    padding: 0.45rem 0.85rem;
     transition: background-color 0.18s ease, border-color 0.18s ease,
                 box-shadow 0.18s ease, transform 0.18s ease;
 }
@@ -180,72 +216,164 @@ st.markdown("""
     width: 100%;
 }
 .stButton > button:not([kind="primary"]) {
-    background-color: #25272b;
-    border: 1px solid #3c4043;
-    color: #e8eaed;
+    background-color: var(--slate-surface);
+    border: 1px solid var(--slate-border);
+    color: var(--slate-text);
 }
 .stButton > button:not([kind="primary"]):hover {
-    background-color: #30343a;
-    border-color: #5f666f;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+    background-color: #29384f;
+    border-color: #475569;
+    box-shadow: 0 3px 10px rgba(2, 6, 23, 0.24);
     transform: translateY(-1px);
 }
 .stButton > button:focus-visible {
-    outline: 2px solid #2ecc71;
+    outline: 2px solid var(--emerald);
     outline-offset: 2px;
 }
 .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #2ecc71, #27ae60);
+    background: linear-gradient(135deg, var(--emerald), var(--emerald-hover));
     border: none;
-    color: white;
+    color: var(--slate-text);
 }
 .stButton > button[kind="primary"]:hover {
-    box-shadow: 0 4px 12px rgba(46, 204, 113, 0.4);
+    background: linear-gradient(135deg, #34d399, var(--emerald));
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.2);
     transform: translateY(-1px);
 }
 [data-testid="stExpander"] {
-    border: 1px solid #2d2f34;
-    border-radius: 10px;
-    background-color: #1e1f22;
+    border: 1px solid var(--slate-border);
+    border-radius: 12px;
+    background-color: var(--slate-surface);
 }
-.stTextInput input, .stNumberInput input, .stDateInput input {
-    border-radius: 8px !important;
-    background-color: #1e1f22 !important;
-    color: #e8eaed !important;
-    border-color: #3c4043 !important;
+[data-testid="stVerticalBlockBorderWrapper"] {
+    border-color: var(--slate-border);
+    border-radius: 12px;
+}
+.stTextInput input,
+.stNumberInput input,
+.stDateInput input,
+.stTextArea textarea {
+    border-radius: 9px !important;
+    background-color: var(--slate-surface) !important;
+    color: var(--slate-text) !important;
+    border-color: var(--slate-border) !important;
+}
+.stTextInput input:focus,
+.stNumberInput input:focus,
+.stDateInput input:focus,
+.stTextArea textarea:focus {
+    border-color: var(--emerald) !important;
+    box-shadow: 0 0 0 1px var(--emerald) !important;
+}
+.stTextInput input::placeholder,
+.stNumberInput input::placeholder,
+.stDateInput input::placeholder,
+.stTextArea textarea::placeholder {
+    color: var(--slate-muted) !important;
 }
 [data-baseweb="select"] > div {
-    border-radius: 8px !important;
-    background-color: #1e1f22 !important;
-    border-color: #3c4043 !important;
-    color: #e8eaed !important;
+    border-radius: 9px !important;
+    background-color: var(--slate-surface) !important;
+    border-color: var(--slate-border) !important;
+    color: var(--slate-text) !important;
+}
+[data-baseweb="popover"] [role="listbox"],
+[data-baseweb="popover"] [role="option"] {
+    background-color: var(--slate-surface);
+    color: var(--slate-text);
+}
+[data-baseweb="popover"] [role="option"]:hover,
+[data-baseweb="popover"] [aria-selected="true"] {
+    background-color: #29384f;
 }
 hr {
-    margin: 1.2rem 0;
+    margin: 1.35rem 0;
     border: none;
-    border-top: 1px solid #2d2f34;
+    border-top: 1px solid var(--slate-border);
 }
 [data-testid="stAlert"] {
-    border-radius: 10px;
+    border-radius: 11px;
 }
 [data-testid="stSegmentedControl"] {
-    margin-bottom: 0.5rem;
+    margin-bottom: 0.75rem;
+    padding: 4px;
+    border: 1px solid var(--slate-border);
+    border-radius: 11px;
+    background-color: var(--slate-surface);
 }
 [data-testid="stSegmentedControl"] button {
-    min-height: 2.75rem;
+    min-height: 2.55rem;
+    border-radius: 8px;
+    color: var(--slate-muted);
+    transition: color 0.18s ease, background-color 0.18s ease;
+}
+[data-testid="stSegmentedControl"] button[aria-checked="true"] {
+    background-color: var(--emerald) !important;
+    color: #052e25 !important;
+    font-weight: 650;
+}
+[data-testid="stTabs"] [role="tab"] {
+    color: var(--slate-muted);
+}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+    color: var(--emerald);
+}
+[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+    background-color: var(--emerald);
+}
+[data-testid="stTable"],
+[data-testid="stDataFrame"] {
+    border: 1px solid var(--slate-border);
+    border-radius: 10px;
+    overflow: hidden;
+}
+table {
+    color: var(--slate-text);
+}
+thead tr th {
+    background-color: #26364c !important;
+    color: var(--slate-text) !important;
+    border-bottom: 1px solid var(--slate-border) !important;
+}
+tbody tr {
+    background-color: var(--slate-surface);
+    color: var(--slate-text);
+}
+tbody tr:nth-child(even) {
+    background-color: #202f45;
+}
+.tab-header {
+    background: linear-gradient(120deg, rgba(16, 185, 129, 0.11), rgba(30, 41, 59, 0.72));
+    padding: 1.1rem 1.25rem;
+    border: 1px solid var(--slate-border);
+    border-left: 4px solid var(--emerald);
+    border-radius: 12px;
+    margin-bottom: 1rem;
+}
+.tab-header-title {
+    font-size: 1.3rem;
+    font-weight: 650;
+    color: var(--slate-text);
+}
+.tab-header-description {
+    color: var(--slate-muted);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    margin-top: 0.3rem;
 }
 @media (max-width: 640px) {
     .main-title, div[style*="font-size: 2.2rem"] {
         font-size: 1.5rem !important;
     }
     [data-testid="stMetric"] {
-        padding: 10px 12px !important;
+        padding: 0.8rem !important;
+        min-height: 6rem;
     }
     [data-testid="stMetricLabel"] {
         font-size: 0.72rem !important;
     }
     [data-testid="stMetricValue"] {
-        font-size: 1.05rem !important;
+        font-size: 1.1rem !important;
         overflow-wrap: anywhere !important;
         word-break: break-word !important;
     }
@@ -258,8 +386,19 @@ hr {
         word-break: break-word !important;
     }
     .stButton > button {
-        min-height: 2.75rem;
+        min-height: 2.6rem;
         padding-inline: 0.35rem;
+    }
+    .tab-header {
+        padding: 0.9rem 1rem;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }
 </style>
@@ -533,35 +672,32 @@ def salvar_meta_mensal():
 
 
 def badge(texto, cor="verde"):
-    """Retorna HTML de um badge colorido para tema escuro."""
+    """Retorna HTML de um badge colorido no tema Dark Slate."""
     cores = {
-        "verde":    ("rgba(126, 231, 135, 0.15)", "#7ee787"),
-        "amarelo":  ("rgba(240, 180, 41, 0.15)", "#f0b429"),
-        "vermelho": ("rgba(249, 128, 128, 0.15)", "#f98080"),
-        "azul":     ("rgba(121, 192, 255, 0.15)", "#79c0ff"),
-        "cinza":    ("rgba(176, 179, 184, 0.15)", "#b0b3b8"),
+        "verde":    ("rgba(16, 185, 129, 0.16)", "#6ee7b7"),
+        "amarelo":  ("rgba(245, 158, 11, 0.16)", "#fcd34d"),
+        "vermelho": ("rgba(239, 68, 68, 0.16)", "#fca5a5"),
+        "azul":     ("rgba(59, 130, 246, 0.16)", "#93c5fd"),
+        "cinza":    ("rgba(148, 163, 184, 0.16)", "#cbd5e1"),
     }
     bg, fg = cores.get(cor, cores["cinza"])
-    return (f'<span style="background:{bg};color:{fg};padding:2px 10px;'
-            f'border-radius:12px;font-size:0.75rem;font-weight:600;">{texto}</span>')
+    texto_seguro = html_escape(str(texto))
+    return (f'<span style="display:inline-flex;align-items:center;'
+            f'background:{bg};color:{fg};padding:3px 10px;'
+            f'border:1px solid {fg}33;border-radius:999px;'
+            f'font-size:0.74rem;font-weight:600;line-height:1.35;">'
+            f'{texto_seguro}</span>')
 
 
 def cabecalho_aba(icone, titulo, descricao):
-    """Renderiza um cabeçalho padronizado para cada aba (tema escuro)."""
+    """Renderiza um cabeçalho padronizado para cada aba."""
+    icone_seguro = html_escape(str(icone))
+    titulo_seguro = html_escape(str(titulo))
+    descricao_segura = html_escape(str(descricao))
     st.markdown(f"""
-    <div style="
-        background: linear-gradient(135deg, rgba(46,204,113,0.08), rgba(46,204,113,0.02));
-        padding: 16px 20px;
-        border-radius: 12px;
-        border-left: 4px solid #2ecc71;
-        margin-bottom: 16px;
-    ">
-        <div style="font-size: 1.3rem; font-weight: 600; color: #e8eaed;">
-            {icone} {titulo}
-        </div>
-        <div style="color: #9aa0a6; font-size: 0.9rem; margin-top: 4px;">
-            {descricao}
-        </div>
+    <div class="tab-header">
+        <div class="tab-header-title">{icone_seguro} {titulo_seguro}</div>
+        <div class="tab-header-description">{descricao_segura}</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -944,10 +1080,10 @@ def render_lista():
     def render_destaque_antecipacao(pessoa):
         pessoa_html = html_escape(str(pessoa))
         st.markdown(
-            '<div style="background:rgba(121,192,255,0.10);'
-            'border:1px solid rgba(121,192,255,0.35);'
-            'border-left:4px solid #79c0ff;border-radius:8px;'
-            'padding:7px 12px;margin:4px 0 8px;color:#c9e6ff;">'
+            '<div style="background:rgba(96,165,250,0.10);'
+            'border:1px solid rgba(96,165,250,0.30);'
+            'border-left:4px solid #60a5fa;border-radius:9px;'
+            'padding:8px 12px;margin:4px 0 8px;color:#bfdbfe;">'
             f'⚡ Antecipado por: <strong>{pessoa_html}</strong></div>',
             unsafe_allow_html=True,
         )
@@ -1562,37 +1698,37 @@ def render_orcamentos():
         """
         <style>
         .orcamento-resumo {
-            background: #1f2937;
-            border: 1px solid #374151;
+            background: #1e293b;
+            border: 1px solid #334155;
             border-radius: 12px;
             padding: 16px 18px;
             height: 100%;
         }
         .orcamento-resumo-label {
-            color: #9ca3af;
+            color: #94a3b8;
             font-size: 0.85rem;
             margin-bottom: 6px;
         }
         .orcamento-resumo-valor {
-            color: #f9fafb;
+            color: #f8fafc;
             font-size: 1.35rem;
             font-weight: 700;
         }
         .orcamento-card {
-            background: #1f2937;
-            border: 1px solid #374151;
+            background: #1e293b;
+            border: 1px solid #334155;
             border-radius: 12px;
             padding: 14px 16px;
             margin: 4px 0 12px;
         }
         .orcamento-card-titulo {
-            color: #f9fafb;
+            color: #f8fafc;
             font-size: 1rem;
             font-weight: 700;
             margin-bottom: 10px;
         }
         .orcamento-card-detalhes {
-            color: #d1d5db;
+            color: #cbd5e1;
             display: flex;
             flex-wrap: wrap;
             gap: 6px 18px;
@@ -1600,10 +1736,10 @@ def render_orcamentos():
             margin-bottom: 10px;
         }
         .orcamento-card-detalhes strong {
-            color: #f9fafb;
+            color: #f8fafc;
         }
         .orcamento-barra-fundo {
-            background: #374151;
+            background: #334155;
             border-radius: 999px;
             height: 10px;
             overflow: hidden;
@@ -1614,10 +1750,10 @@ def render_orcamentos():
             height: 100%;
         }
         .orcamento-sem-limite {
-            background: #1f2937;
-            border: 1px solid #374151;
+            background: #1e293b;
+            border: 1px solid #334155;
             border-radius: 12px;
-            color: #9ca3af;
+            color: #94a3b8;
             font-size: 0.9rem;
             padding: 14px 16px;
             margin: 4px 0 12px;
@@ -1661,9 +1797,9 @@ def render_orcamentos():
             pct = gasto / novo_valor
             restante = novo_valor - gasto
             cor_barra = (
-                "#2ecc71" if pct <= 0.8
-                else "#f1c40f" if pct <= 1.0
-                else "#e74c3c"
+                "#10b981" if pct <= 0.8
+                else "#f59e0b" if pct <= 1.0
+                else "#ef4444"
             )
             texto_restante = (
                 f"Sobrou {fmt_moeda(restante)}"
@@ -2143,14 +2279,14 @@ def render_relatorios():
         with col_e1:
             fig = px.pie(agg_class, values="valor", names="classificacao", hole=0.4,
                          title="Distribuição por classificação", color="classificacao",
-                         color_discrete_map={"Essencial": "#2ecc71", "Não Essencial": "#e67e22"})
+                         color_discrete_map={"Essencial": "#10b981", "Não Essencial": "#f59e0b"})
             fig.update_traces(textposition='inside', textinfo='percent+label')
             st.plotly_chart(fig, use_container_width=True, key="rel_pie_class")
         with col_e2:
             df_cat_class = df_desp_class.groupby(["categoria", "classificacao"])["valor"].sum().reset_index()
             fig = px.bar(df_cat_class, x="categoria", y="valor", color="classificacao",
                          barmode="stack", title="Categorias por classificação",
-                         color_discrete_map={"Essencial": "#2ecc71", "Não Essencial": "#e67e22"})
+                         color_discrete_map={"Essencial": "#10b981", "Não Essencial": "#f59e0b"})
             st.plotly_chart(fig, use_container_width=True, key="rel_bar_class")
 
     st.divider()
@@ -2206,7 +2342,7 @@ def render_relatorios():
             if not agrup.empty:
                 fig = px.bar(agrup, x="mes", y="valor", color="Tipo", barmode="group",
                             labels={"mes": "Mês", "valor": "R$", "Tipo": "Tipo"},
-                            color_discrete_map={"Despesas": "#e74c3c", "Renda": "#2ecc71"})
+                            color_discrete_map={"Despesas": "#f87171", "Renda": "#10b981"})
                 st.plotly_chart(fig, use_container_width=True, key="rel_bar_renda_desp")
 
     st.divider()
@@ -2250,19 +2386,20 @@ def render_relatorios():
                 name="Gasto do mês",
                 text=agg_mes["valor"].apply(lambda v: f"R$ {v:,.2f}"),
                 textposition="outside",
-                marker_color="#e74c3c",
+                marker_color="#f87171",
             ))
             fig.add_trace(go.Scatter(
                 x=agg_mes["mes"],
                 y=agg_mes["meta_mensal"],
                 name="Meta mensal",
                 mode="lines+markers",
-                line=dict(color="#2ecc71", width=3, dash="dot"),
+                line=dict(color="#10b981", width=3, dash="dot"),
             ))
             fig.update_layout(
                 xaxis_title="Mês",
                 yaxis_title="R$",
                 hovermode="x unified",
+                template="plotly_dark",
             )
             st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
 
@@ -2741,13 +2878,7 @@ def resumo_topo():
 
 # ======================= NAVEGAÇÃO =======================
 st.markdown("""
-<div style="
-    font-size: 2.2rem;
-    font-weight: 700;
-    color: #e8eaed;
-    display: inline-block;
-    margin-bottom: 0;
-"><span style="color: #2ecc71;">💰</span> Controle de Custos</div>
+<div class="main-title"><span style="color: #10b981;">💰</span> Controle de Custos</div>
 """, unsafe_allow_html=True)
 st.markdown('<div class="subtitle">Gerencie despesas e receitas com sincronização no Firebase Firestore</div>',
             unsafe_allow_html=True)
