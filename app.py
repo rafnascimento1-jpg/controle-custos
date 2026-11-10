@@ -2346,7 +2346,7 @@ def render_relatorios():
                 st.plotly_chart(fig, use_container_width=True, key="rel_bar_renda_desp")
 
     st.divider()
-    st.subheader("Evolução de gastos vs meta mensal")
+    st.subheader("Evolução de gastos vs meta mensal (Últimos 12 meses + Próximo mês)")
     st.session_state.setdefault(
         "rel_meta_mensal",
         float(dados.get("meta_mensal", 0.0)),
@@ -2360,48 +2360,71 @@ def render_relatorios():
         on_change=salvar_meta_mensal,
         help="Defina o limite mensal para comparar com os gastos de cada mês.",
     )
-    df_g = df_f[df_f["tipo"] == "despesa"].copy()
-    if not df_g.empty:
+
+    # 1. Gera 13 meses: de 11 meses atrás (-11) até o próximo mês (+1)
+    # Ex: de Dez/2025 até Dez/2026 (se hoje for Nov/2026)
+    meses_janela = [
+        somar_meses(hoje, i).strftime("%Y-%m") for i in range(-11, 2)
+    ]
+
+    # 2. Filtra as despesas contidas nessa janela de 13 meses
+    df_g = df[
+        (df["tipo"] == "despesa") & 
+        (df.apply(lambda r: mes_ref_de(r) in meses_janela, axis=1))
+    ].copy()
+
+    # Aplica os filtros laterais de Pessoa e Classificação se ativos
+    if pessoa_filtro != "Todas":
+        df_g = df_g[df_g["pessoa"] == pessoa_filtro]
+    if class_filtro != "Todas":
+        df_g = df_g[df_g["classificacao"] == class_filtro]
+
+    # 3. Agrupa por mês de referência e reindexa para garanir todas as 13 barras
+    if df_g.empty:
+        agg_mes = pd.DataFrame({"mes": meses_janela, "valor": 0.0})
+    else:
         df_g["mes"] = df_g.apply(mes_ref_de, axis=1)
-        agg_mes = df_g.groupby("mes")["valor"].sum().reset_index().sort_values("mes")
-        if agg_mes.empty:
-            st.info("Não há despesas com mês de referência para exibir no gráfico.")
-        else:
-            meses = pd.period_range(
-                start=agg_mes["mes"].iloc[0],
-                end=agg_mes["mes"].iloc[-1],
-                freq="M",
-            ).astype(str)
-            agg_mes = (
-                agg_mes.set_index("mes")
-                .reindex(meses, fill_value=0)
-                .rename_axis("mes")
-                .reset_index()
-            )
-            agg_mes["meta_mensal"] = meta_mensal
-            fig = go.Figure()
-            fig.add_trace(go.Bar(
-                x=agg_mes["mes"],
-                y=agg_mes["valor"],
-                name="Gasto do mês",
-                text=agg_mes["valor"].apply(lambda v: f"R$ {v:,.2f}"),
-                textposition="outside",
-                marker_color="#f87171",
-            ))
-            fig.add_trace(go.Scatter(
-                x=agg_mes["mes"],
-                y=agg_mes["meta_mensal"],
-                name="Meta mensal",
-                mode="lines+markers",
-                line=dict(color="#10b981", width=3, dash="dot"),
-            ))
-            fig.update_layout(
-                xaxis_title="Mês",
-                yaxis_title="R$",
-                hovermode="x unified",
-                template="plotly_dark",
-            )
-            st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
+        agg_mes = df_g.groupby("mes")["valor"].sum().reset_index()
+        agg_mes = (
+            agg_mes.set_index("mes")
+            .reindex(meses_janela, fill_value=0.0)
+            .rename_axis("mes")
+            .reset_index()
+        )
+
+    agg_mes["meta_mensal"] = meta_mensal
+
+    # 4. Renderiza o gráfico destacando o próximo mês
+    # Dica visual: a barra do próximo mês pode ter uma cor levemente diferente ou borda tracejada
+    mes_proximo_str = somar_meses(hoje, 1).strftime("%Y-%m")
+    cores_barras = [
+        "#a78bfa" if m == mes_proximo_str else "#f87171" 
+        for m in agg_mes["mes"]
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=agg_mes["mes"],
+        y=agg_mes["valor"],
+        name="Gasto / Projetado",
+        text=agg_mes["valor"].apply(lambda v: f"R$ {v:,.2f}" if v > 0 else ""),
+        textposition="outside",
+        marker_color=cores_barras,
+    ))
+    fig.add_trace(go.Scatter(
+        x=agg_mes["mes"],
+        y=agg_mes["meta_mensal"],
+        name="Meta mensal",
+        mode="lines+markers",
+        line=dict(color="#10b981", width=3, dash="dot"),
+    ))
+    fig.update_layout(
+        xaxis_title="Mês (Últimos 12m + Projetado)",
+        yaxis_title="R$",
+        hovermode="x unified",
+        template="plotly_dark",
+    )
+    st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
 
 
 def render_projecao():
@@ -2422,28 +2445,49 @@ def render_projecao():
 
     meses_ref = [somar_meses(hoje, i).strftime("%Y-%m") for i in range(meses_futuros)]
     dados_proj = []
+
     for m in meses_ref:
         sub = parcelas[parcelas["mes_referencia"] == m]
+        
+        # Filtra parcelas por pessoa / pagador
+        val_p1 = sub[sub["pessoa"] == p1]["valor"].sum()
+        val_p2 = sub[sub["pessoa"] == p2]["valor"].sum()
+        val_conjunto = sub[sub["pessoa"] == opcao_conjunta]["valor"].sum()
+        val_total = sub["valor"].sum()
+
         dados_proj.append({
-            "Mês": m, "Total": sub["valor"].sum(),
-            p1: sub[sub["pagador"] == p1]["valor"].sum(),
-            p2: sub[sub["pagador"] == p2]["valor"].sum()
+            "Mês": m,
+            f"Indiv. {p1}": val_p1,
+            f"Indiv. {p2}": val_p2,
+            f"Dividido ({opcao_conjunta})": val_conjunto,
+            "Total Geral": val_total
         })
 
     df_proj = pd.DataFrame(dados_proj)
+    
+    # Formatação para exibição na tabela
     df_show = df_proj.copy()
     df_show["Mês"] = df_show["Mês"].apply(lambda m: f"{m[5:]}/{m[:4]}")
-    df_show["Total"] = df_show["Total"].apply(fmt_moeda)
-    df_show[p1] = df_show[p1].apply(fmt_moeda)
-    df_show[p2] = df_show[p2].apply(fmt_moeda)
+    df_show[f"Indiv. {p1}"] = df_show[f"Indiv. {p1}"].apply(fmt_moeda)
+    df_show[f"Indiv. {p2}"] = df_show[f"Indiv. {p2}"].apply(fmt_moeda)
+    df_show[f"Dividido ({opcao_conjunta})"] = df_show[f"Dividido ({opcao_conjunta})"].apply(fmt_moeda)
+    df_show["Total Geral"] = df_show["Total Geral"].apply(fmt_moeda)
+
     st.dataframe(df_show, use_container_width=True, hide_index=True)
 
-    fig = px.bar(df_proj, x="Mês", y=[p1, p2], barmode="stack",
-                 title=f"Comprometimento futuro ({meses_futuros} meses)")
+    # Gráfico empilhado mostrando a distribuição exata de cada categoria
+    fig = px.bar(
+        df_proj, 
+        x="Mês", 
+        y=[f"Indiv. {p1}", f"Indiv. {p2}", f"Dividido ({opcao_conjunta})"], 
+        barmode="stack",
+        title=f"Comprometimento futuro em parcelas ({meses_futuros} meses)",
+        labels={"value": "R$", "variable": "Origem do Gasto"}
+    )
     fig.update_layout(yaxis_title="R$")
     st.plotly_chart(fig, use_container_width=True, key="proj_bar")
 
-    st.metric("Total comprometido no período", fmt_moeda(df_proj["Total"].sum()))
+    st.metric("Total comprometido no período", fmt_moeda(df_proj["Total Geral"].sum()))
 
 
 def render_financiamentos():
