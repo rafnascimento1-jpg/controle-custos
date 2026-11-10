@@ -2399,9 +2399,9 @@ def render_financiamentos():
         amort = f.get("amortizacao_extra", 0.0)
         pago_parc = f["valor_parcela"] * f["pagas"]
         
-        saldo_futuro = max((f["valor_parcela"] * restantes) - amort, 0.0)
+        saldo_futuro = f["valor_parcela"] * restantes
         pago_total = pago_parc + amort
-        contratado = f["valor_parcela"] * f["prazo"]
+        contratado = (f["valor_parcela"] * f["prazo"]) + amort
 
         total_saldo_restante += saldo_futuro
         total_pago += pago_total
@@ -2413,7 +2413,11 @@ def render_financiamentos():
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Comprometimento Mensal", fmt_moeda(total_parcela_mensal))
     m2.metric("Total Restante a Pagar", fmt_moeda(total_saldo_restante))
-    m3.metric("Total Já Pago / Amortizado", fmt_moeda(total_pago), help=f"Inclui {fmt_moeda(total_amortizado_extra)} em amortizações extras.")
+    m3.metric(
+        "Total Já Pago / Amortizado", 
+        fmt_moeda(total_pago), 
+        help=f"Inclui {fmt_moeda(total_amortizado_extra)} em amortizações extras (FGTS/Aportes)."
+    )
     m4.metric("Quitação Global", f"{pct_geral * 100:.1f}%")
 
     st.divider()
@@ -2429,10 +2433,9 @@ def render_financiamentos():
         pago_parcelas = f["valor_parcela"] * f["pagas"]
         total_pago_item = pago_parcelas + amort_extra
         
-        # Saldo futuro ajustado pela amortização
-        saldo_futuro = max((f["valor_parcela"] * restantes) - amort_extra, 0.0)
-        
-        total_previsto = f["valor_parcela"] * f["prazo"]
+        # Saldo futuro real baseado na parcela atualizada
+        saldo_futuro = f["valor_parcela"] * restantes
+        total_previsto = total_pago_item + saldo_futuro
         pct = (total_pago_item / total_previsto) if total_previsto > 0 else 0.0
 
         with st.expander(f"🏠 {f['descricao']} — {f['pessoa']} ({pct * 100:.1f}% quitado)"):
@@ -2445,11 +2448,10 @@ def render_financiamentos():
             st.progress(min(pct, 1.0), text=f"Progresso de Quitação: {pct * 100:.1f}% ({restantes} parcelas restantes)")
 
             st.markdown("---")
+            st.markdown("##### ⚙️ Atualizações do Contrato")
 
-            # Ações de atualização
-            col_act1, col_act2, col_act3, col_act4 = st.columns([1.5, 1.5, 1.5, 1.0])
-
-            # 1. Parcelas Pagas
+            # Linha 1 de Atualizações
+            col_act1, col_act2 = st.columns(2)
             with col_act1:
                 novas_pagas = st.number_input(
                     "Parcelas pagas",
@@ -2463,7 +2465,6 @@ def render_financiamentos():
                     if salvar_dados(dados):
                         st.rerun()
 
-            # 2. Reajuste da Parcela
             with col_act2:
                 novo_val_parc = st.number_input(
                     "Valor parcela atual (R$)",
@@ -2478,10 +2479,11 @@ def render_financiamentos():
                     if salvar_dados(dados):
                         st.rerun()
 
-            # 3. Amortização Extra / FGTS
+            # Linha 2 de Atualizações
+            col_act3, col_act4 = st.columns([3, 1])
             with col_act3:
                 nova_amort = st.number_input(
-                    "Amortização Extra (R$)",
+                    "Amortização Extra Acumulada (R$)",
                     min_value=0.0,
                     value=float(f.get("amortizacao_extra", 0.0)),
                     step=500.0,
@@ -2494,17 +2496,15 @@ def render_financiamentos():
                     if salvar_dados(dados):
                         st.rerun()
 
-            # 4. Exclusão
             with col_act4:
                 st.write("")
                 st.write("")
-                if st.button("🗑️ Excluir", key=f"delf_{fid}", type="secondary", use_container_width=True):
+                if st.button("🗑️ Excluir", key=f"delf_{fid}", type="secondary", width="stretch"):
                     dados["financiamentos"] = [x for x in dados["financiamentos"] if x["id"] != fid]
                     if salvar_dados(dados):
                         st.success("Financiamento removido.")
                         st.rerun()
-
-
+                        
 def render_dividas():
     cabecalho_aba("🤝", "Empréstimos Concedidos",
                   "Registre empréstimos feitos a outras pessoas e acompanhe o recebimento.")
