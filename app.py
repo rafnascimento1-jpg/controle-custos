@@ -2310,70 +2310,199 @@ def render_projecao():
 
 
 def render_financiamentos():
-    cabecalho_aba("🏦", "Financiamentos",
-                  "Cadastre financiamentos e acompanhe o saldo devedor e progresso de quitação.")
+    cabecalho_aba(
+        "🏦",
+        "Financiamentos",
+        "Cadastre financiamentos, acompanhe a quitação, reajuste parcelas e registre amortizações extras.",
+    )
 
-    with st.form("novo_fin"):
-        c1, c2 = st.columns(2)
-        with c1:
-            fin_desc = st.text_input("Descrição", placeholder="Ex: Apartamento",
-                                     key="fin_desc_input")
-            fin_valor_total = st.number_input("Valor financiado (R$)", min_value=0.0,
-                                              step=1000.0, format="%.2f",
-                                              key="fin_valor_total_input")
-            fin_parcela = st.number_input("Valor da parcela (R$)", min_value=0.0,
-                                          step=10.0, format="%.2f",
-                                          key="fin_parcela_input")
-        with c2:
-            fin_prazo = st.number_input("Prazo total (meses)", min_value=1, value=360,
-                                        step=1, key="fin_prazo_input")
-            fin_pagas = st.number_input("Parcelas já pagas", min_value=0, value=0,
-                                        step=1, key="fin_pagas_input")
-            fin_pessoa = st.selectbox("Responsável", opcoes_pessoas, key="fin_pessoa_input")
-        if st.form_submit_button("➕ Adicionar financiamento", type="primary"):
-            if fin_desc and fin_valor_total > 0:
+    # 1. FORMULÁRIO DE CADASTRO
+    with st.expander("➕ Cadastrar Novo Financiamento", expanded=not dados["financiamentos"]):
+        with st.form("novo_fin"):
+            c1, c2 = st.columns(2)
+            with c1:
+                fin_desc = st.text_input(
+                    "Descrição", placeholder="Ex: Apartamento, Carro", key="fin_desc_input"
+                )
+                fin_valor_total = st.number_input(
+                    "Valor Financiado / Original (R$)",
+                    min_value=0.0,
+                    step=1000.0,
+                    format="%.2f",
+                    key="fin_valor_total_input",
+                )
+                fin_parcela = st.number_input(
+                    "Valor da Parcela Mensal Atual (R$)",
+                    min_value=0.0,
+                    step=10.0,
+                    format="%.2f",
+                    key="fin_parcela_input",
+                )
+            with c2:
+                fin_prazo = st.number_input(
+                    "Prazo Total (meses)", min_value=1, value=360, step=1, key="fin_prazo_input"
+                )
+                fin_pagas = st.number_input(
+                    "Parcelas já pagas", min_value=0, value=0, step=1, key="fin_pagas_input"
+                )
+                fin_amortizado = st.number_input(
+                    "Amortização Extra Acumulada (R$)",
+                    min_value=0.0,
+                    value=0.0,
+                    step=500.0,
+                    format="%.2f",
+                    help="Valor total já quitado via aportes extras / FGTS",
+                    key="fin_amortizado_input",
+                )
+                fin_pessoa = st.selectbox("Responsável", opcoes_pessoas, key="fin_pessoa_input")
+
+            salvar_fin = st.form_submit_button("💾 Adicionar Financiamento", type="primary")
+
+        if salvar_fin:
+            if not fin_desc.strip():
+                st.error("Informe uma descrição para o financiamento.")
+            elif fin_valor_total <= 0 or fin_parcela <= 0:
+                st.error("Informe valores válidos para o contrato e parcela.")
+            elif fin_pagas > fin_prazo:
+                st.error("O número de parcelas pagas não pode superar o prazo total.")
+            else:
                 dados["financiamentos"].append({
                     "id": str(uuid.uuid4()),
-                    "descricao": fin_desc,
+                    "descricao": fin_desc.strip(),
                     "valor_total": float(fin_valor_total),
                     "valor_parcela": float(fin_parcela),
                     "prazo": int(fin_prazo),
                     "pagas": int(fin_pagas),
+                    "amortizacao_extra": float(fin_amortizado),
                     "pessoa": fin_pessoa,
                 })
                 if salvar_dados(dados):
-                    st.success("Financiamento adicionado!")
+                    st.success("Financiamento cadastrado com sucesso!")
                     st.rerun()
 
     st.divider()
+
     if not dados["financiamentos"]:
         st.info("Nenhum financiamento cadastrado.")
         return
 
+    # 2. MÉTRICAS CONSOLIDADAS
+    total_parcela_mensal = sum(f["valor_parcela"] for f in dados["financiamentos"])
+    total_amortizado_extra = sum(f.get("amortizacao_extra", 0.0) for f in dados["financiamentos"])
+    
+    total_saldo_restante = 0.0
+    total_pago = 0.0
+    total_contratado = 0.0
+
     for f in dados["financiamentos"]:
-        restantes = f["prazo"] - f["pagas"]
-        pago = f["valor_parcela"] * f["pagas"]
-        saldo = f["valor_parcela"] * restantes
-        pct = f["pagas"] / f["prazo"] if f["prazo"] > 0 else 0
-        with st.expander(f"🏠 {f['descricao']} — {f['pessoa']}"):
+        restantes = max(f["prazo"] - f["pagas"], 0)
+        amort = f.get("amortizacao_extra", 0.0)
+        pago_parc = f["valor_parcela"] * f["pagas"]
+        
+        saldo_futuro = max((f["valor_parcela"] * restantes) - amort, 0.0)
+        pago_total = pago_parc + amort
+        contratado = f["valor_parcela"] * f["prazo"]
+
+        total_saldo_restante += saldo_futuro
+        total_pago += pago_total
+        total_contratado += contratado
+
+    pct_geral = (total_pago / total_contratado) if total_contratado > 0 else 0.0
+
+    st.markdown("#### 📊 Panorama Geral")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Comprometimento Mensal", fmt_moeda(total_parcela_mensal))
+    m2.metric("Total Restante a Pagar", fmt_moeda(total_saldo_restante))
+    m3.metric("Total Já Pago / Amortizado", fmt_moeda(total_pago), help=f"Inclui {fmt_moeda(total_amortizado_extra)} em amortizações extras.")
+    m4.metric("Quitação Global", f"{pct_geral * 100:.1f}%")
+
+    st.divider()
+
+    # 3. LISTAGEM E GERENCIAMENTO DE CADA FINANCIAMENTO
+    for f in dados["financiamentos"]:
+        fid = f["id"]
+        f.setdefault("amortizacao_extra", 0.0)
+        
+        restantes = max(f["prazo"] - f["pagas"], 0)
+        amort_extra = float(f["amortizacao_extra"])
+        
+        pago_parcelas = f["valor_parcela"] * f["pagas"]
+        total_pago_item = pago_parcelas + amort_extra
+        
+        # Saldo futuro ajustado pela amortização
+        saldo_futuro = max((f["valor_parcela"] * restantes) - amort_extra, 0.0)
+        
+        total_previsto = f["valor_parcela"] * f["prazo"]
+        pct = (total_pago_item / total_previsto) if total_previsto > 0 else 0.0
+
+        with st.expander(f"🏠 {f['descricao']} — {f['pessoa']} ({pct * 100:.1f}% quitado)"):
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Parcelas pagas", f"{f['pagas']}/{f['prazo']}")
-            c2.metric("Total pago", fmt_moeda(pago))
-            c3.metric("Saldo restante", fmt_moeda(saldo))
-            c4.metric("Parcela mensal", fmt_moeda(f["valor_parcela"]))
-            st.progress(min(pct, 1.0), text=f"{pct*100:.1f}% quitado")
-            cc1, cc2 = st.columns(2)
-            nova_pagas = cc1.number_input("Atualizar parcelas pagas",
-                                          min_value=0, max_value=f["prazo"],
-                                          value=f["pagas"], key=f"pag_{f['id']}")
-            if nova_pagas != f["pagas"]:
-                f["pagas"] = int(nova_pagas)
-                salvar_dados(dados)
-                st.rerun()
-            if cc2.button("🗑️ Excluir", key=f"delf_{f['id']}"):
-                dados["financiamentos"] = [x for x in dados["financiamentos"] if x["id"] != f["id"]]
-                if salvar_dados(dados):
-                    st.rerun()
+            c1.metric("Parcelas Pagas", f"{f['pagas']}/{f['prazo']}")
+            c2.metric("Total Pago (Parcelas + Extra)", fmt_moeda(total_pago_item))
+            c3.metric("Saldo Futuro Restante", fmt_moeda(saldo_futuro))
+            c4.metric("Valor Financiado Original", fmt_moeda(f["valor_total"]))
+
+            st.progress(min(pct, 1.0), text=f"Progresso de Quitação: {pct * 100:.1f}% ({restantes} parcelas restantes)")
+
+            st.markdown("---")
+
+            # Ações de atualização
+            col_act1, col_act2, col_act3, col_act4 = st.columns([1.5, 1.5, 1.5, 1.0])
+
+            # 1. Parcelas Pagas
+            with col_act1:
+                novas_pagas = st.number_input(
+                    "Parcelas pagas",
+                    min_value=0,
+                    max_value=f["prazo"],
+                    value=f["pagas"],
+                    key=f"pag_{fid}",
+                )
+                if novas_pagas != f["pagas"]:
+                    f["pagas"] = int(novas_pagas)
+                    if salvar_dados(dados):
+                        st.rerun()
+
+            # 2. Reajuste da Parcela
+            with col_act2:
+                novo_val_parc = st.number_input(
+                    "Valor parcela atual (R$)",
+                    min_value=0.0,
+                    value=float(f["valor_parcela"]),
+                    step=5.0,
+                    format="%.2f",
+                    key=f"reaj_{fid}",
+                )
+                if novo_val_parc != f["valor_parcela"]:
+                    f["valor_parcela"] = float(novo_val_parc)
+                    if salvar_dados(dados):
+                        st.rerun()
+
+            # 3. Amortização Extra / FGTS
+            with col_act3:
+                nova_amort = st.number_input(
+                    "Amortização Extra (R$)",
+                    min_value=0.0,
+                    value=float(f.get("amortizacao_extra", 0.0)),
+                    step=500.0,
+                    format="%.2f",
+                    help="Insira o valor acumulado amortizado por fora (FGTS / aportes)",
+                    key=f"amort_{fid}",
+                )
+                if nova_amort != f.get("amortizacao_extra", 0.0):
+                    f["amortizacao_extra"] = float(nova_amort)
+                    if salvar_dados(dados):
+                        st.rerun()
+
+            # 4. Exclusão
+            with col_act4:
+                st.write("")
+                st.write("")
+                if st.button("🗑️ Excluir", key=f"delf_{fid}", type="secondary", use_container_width=True):
+                    dados["financiamentos"] = [x for x in dados["financiamentos"] if x["id"] != fid]
+                    if salvar_dados(dados):
+                        st.success("Financiamento removido.")
+                        st.rerun()
 
 
 def render_dividas():
