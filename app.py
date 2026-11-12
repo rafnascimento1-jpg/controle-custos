@@ -27,7 +27,7 @@ FUSO = pytz.timezone('America/Sao_Paulo')
 
 CATEGORIAS_PADRAO = ["Alimentação", "Transporte", "Moradia", "Lazer",
                      "Saúde", "Educação", "Compras", "Contas", "Outros"]
-FORMAS_PAGAMENTO = ["PIX", "Débito", "Crédito", "Dinheiro", "Boleto", "Transferência"]
+FORMAS_PAGAMENTO = ["Crédito", "PIX", "Débito", "Dinheiro", "Boleto", "Transferência"]
 CLASSIFICACOES = ["Essencial", "Não Essencial"]
 
 if not firebase_admin._apps:
@@ -923,19 +923,33 @@ def render_novo():
                 aviso += f" (última: {fmt_moeda(restantes[-1])})"
             st.info(aviso)
 
-    elif eh_credito and not parcelada:
-        mes_padrao = somar_meses(data_lanc, 1)
-        mes_ref_input = st.date_input(
-            "Fatura (mês de referência)",
-            value=mes_padrao.replace(day=1),
-            help="Compra no crédito pesa na fatura deste mês. Padrão: mês seguinte.",
-            key="novo_mes_ref_input"
-        )
-        mes_referencia_escolhido = mes_ref_input.strftime("%Y-%m")
-        st.info(
-            f"💡 Esta compra de **{fmt_moeda(valor_input)}** vai pesar em "
-            f"**{mes_ref_input.strftime('%m/%Y')}**."
-        )
+    elif not parcelada:
+        if eh_credito:
+            mes_padrao = somar_meses(data_lanc, 1)
+            mes_ref_input = st.date_input(
+                "Fatura (mês de referência)",
+                value=mes_padrao.replace(day=1),
+                help="Compra no crédito pesa na fatura deste mês. Padrão: mês seguinte.",
+                key="novo_mes_ref_input"
+            )
+            mes_referencia_escolhido = mes_ref_input.strftime("%Y-%m")
+            st.info(
+                f"💡 Esta compra de **{fmt_moeda(valor_input)}** vai pesar em "
+                f"**{mes_ref_input.strftime('%m/%Y')}**."
+            )
+        elif tipo == "Despesa":
+            lancar_mes_futuro = st.checkbox(
+                "📅 Lançar para outro mês de referência (ex: acerto futuro)?",
+                key="novo_lancar_futuro"
+            )
+            if lancar_mes_futuro:
+                mes_padrao = somar_meses(data_lanc, 1)
+                mes_ref_input = st.date_input(
+                    "Mês de referência para acerto/relatório",
+                    value=mes_padrao.replace(day=1),
+                    key="novo_mes_ref_avista"
+                )
+                mes_referencia_escolhido = mes_ref_input.strftime("%Y-%m")
 
     descricao = st.text_input(
         "Descrição",
@@ -1037,7 +1051,7 @@ def render_novo():
                     )
                     st.rerun()
             else:
-                mes_ref_final = mes_referencia_escolhido if eh_credito else data_lanc_str[:7]
+                mes_ref_final = mes_referencia_escolhido or data_lanc_str[:7]
                 novo_lancamento = {
                     "id": str(uuid.uuid4()),
                     "data": data_lanc_str,
