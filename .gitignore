@@ -65,3 +65,14 @@ dados_custos.json
 # ==========================================
 .DS_Store
 Thumbs.db
+# Credenciais e configurações locais
+.streamlit/secrets.toml
+firebase-key.json
+.env
+
+# Dados financeiros locais e scripts de migração avulsos
+dados_antigos.json
+*.json
+gerar_token.py
+migrar.py
+migrar_dados.py
