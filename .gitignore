@@ -1,78 +1,19 @@
-# ==========================================
-# Credenciais e Segredos (NUNCA SUBIR PARA O GIT)
-# ==========================================
-.firebase-key.json
-firebase-key.json
-token.json
-credentials.json
-.streamlit/secrets.toml
-.env
-
-# ==========================================
-# Python
-# ==========================================
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-
-# ==========================================
-# Ambientes Virtuais (venv)
-# ==========================================
+# Ambientes virtuais e cache Python
 venv/
 .venv/
-env/
-ENV/
-env.bak/
-venv.bak/
+__pycache__/
+*.pyc
 
-# ==========================================
-# Streamlit
-# ==========================================
-.streamlit/secrets.toml
-dados_custos.json
-
-# ==========================================
-# VS Code
-# ==========================================
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-.history
-
-# ==========================================
-# Sistema Operacional (Mac/Linux/Windows)
-# ==========================================
-.DS_Store
-Thumbs.db
-# Credenciais e configurações locais
-.streamlit/secrets.toml
+# Credenciais, dados locais e scripts de migração
+.streamlit/
 firebase-key.json
 .env
-
-# Dados financeiros locais e scripts de migração avulsos
 dados_antigos.json
 *.json
 gerar_token.py
 migrar.py
 migrar_dados.py
+
+# Arquivos temporários e backups
+*.xlsx
+*.csv

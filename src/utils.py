@@ -1,0 +1,111 @@
+from datetime import date
+from html import escape as html_escape
+
+import pandas as pd
+import streamlit as st
+
+from src.firebase_service import salvar_dados
+
+
+def fmt_moeda(v):
+    # Verifica se o modo privacidade está ativado
+    if "mostrar_valores" in st.session_state and not st.session_state["mostrar_valores"]:
+        return "R$ •••••"
+
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+def somar_meses(data_base, meses):
+    mes = data_base.month - 1 + meses
+    ano = data_base.year + mes // 12
+    mes = mes % 12 + 1
+    return date(ano, mes, 1)
+
+def calcular_parcelas(valor_total, n_parcelas):
+    valor_centavos = round(valor_total * 100)
+    base = valor_centavos // n_parcelas
+    resto = valor_centavos - (base * n_parcelas)
+    parcelas = [base / 100.0] * n_parcelas
+    parcelas[-1] = (base + resto) / 100.0
+    return parcelas
+
+def lancamentos_df(dados):
+    cols = ["id","data","tipo","valor","categoria","descricao","forma_pagamento",
+            "pessoa","eh_parcela","mes_referencia","pagador","classificacao",
+            "antecipado","antecipado_por"]
+    if not dados.get("lancamentos"):
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(dados["lancamentos"])
+    for coluna in cols:
+        if coluna not in df.columns:
+            df[coluna] = None
+    df["_ordem_insercao"] = range(len(df))
+    df["data"] = pd.to_datetime(df["data"], errors="coerce")
+    df["valor"] = df["valor"].astype(float)
+    df["pessoa"] = df.get("pessoa", "Não informado").fillna("Não informado")
+    df["eh_parcela"] = df.get("eh_parcela", False).fillna(False).astype(bool)
+    mes_referencia_padrao = df["data"].apply(
+        lambda d: d.strftime("%Y-%m") if pd.notna(d) else ""
+    )
+    df["mes_referencia"] = df["mes_referencia"].fillna(mes_referencia_padrao)
+    df["pagador"] = df.get("pagador", df["pessoa"]).fillna(df["pessoa"])
+    df["classificacao"] = df.get("classificacao", "Essencial").fillna("Essencial")
+    df["antecipado"] = df.get("antecipado", False).fillna(False).astype(bool)
+    return (
+        df.sort_values(
+            ["data", "_ordem_insercao"],
+            ascending=[False, False],
+            na_position="last",
+        )
+        .drop(columns="_ordem_insercao")
+        .reset_index(drop=True)
+    )
+
+def mes_ref_de(row):
+    if row.get("mes_referencia"):
+        return row["mes_referencia"]
+    d = row.get("data")
+    return d.strftime("%Y-%m") if d else ""
+
+def get_renda(dados, mes, pessoa):
+    return float(dados["rendas"].get(mes, {}).get(pessoa, 0.0))
+
+def get_meta(dados, mes):
+    return float(dados["metas"].get(mes, {}).get("despesa_total", 0.0))
+
+def badge(texto, cor="verde"):
+    """Retorna HTML de um badge colorido no tema Dark Slate."""
+    cores = {
+        "verde":    ("rgba(16, 185, 129, 0.16)", "#6ee7b7"),
+        "amarelo":  ("rgba(245, 158, 11, 0.16)", "#fcd34d"),
+        "vermelho": ("rgba(239, 68, 68, 0.16)", "#fca5a5"),
+        "azul":     ("rgba(59, 130, 246, 0.16)", "#93c5fd"),
+        "cinza":    ("rgba(148, 163, 184, 0.16)", "#cbd5e1"),
+    }
+    bg, fg = cores.get(cor, cores["cinza"])
+    texto_seguro = html_escape(str(texto))
+    return (f'<span style="display:inline-flex;align-items:center;'
+            f'background:{bg};color:{fg};padding:3px 10px;'
+            f'border:1px solid {fg}33;border-radius:999px;'
+            f'font-size:0.74rem;font-weight:600;line-height:1.35;">'
+            f'{texto_seguro}</span>')
+
+def cabecalho_aba(icone, titulo, descricao):
+    """Renderiza um cabeçalho padronizado para cada aba."""
+    icone_seguro = html_escape(str(icone))
+    titulo_seguro = html_escape(str(titulo))
+    descricao_segura = html_escape(str(descricao))
+    st.markdown(f"""
+    <div class="tab-header">
+        <div class="tab-header-title">{icone_seguro} {titulo_seguro}</div>
+        <div class="tab-header-description">{descricao_segura}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+def salvar_meta_mensal():
+    dados = st.session_state.dados
+    valor_anterior = float(dados.get("meta_mensal", 0.0))
+    dados["meta_mensal"] = float(st.session_state["rel_meta_mensal"])
+    if not salvar_dados(dados):
+        dados["meta_mensal"] = valor_anterior
+        st.session_state["rel_meta_mensal"] = valor_anterior

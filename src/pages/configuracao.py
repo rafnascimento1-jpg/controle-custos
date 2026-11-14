@@ -1,0 +1,264 @@
+import uuid
+
+import pandas as pd
+import streamlit as st
+
+from src.config import CLASSIFICACOES
+from src.finance_engine import obter_opcoes_membros, renomear_membros_dados
+from src.firebase_service import salvar_dados
+from src.utils import cabecalho_aba, calcular_parcelas, somar_meses
+
+
+def render_categorias():
+    dados = st.session_state.dados
+    p1, p2, _, _ = obter_opcoes_membros(dados)
+    cabecalho_aba("🏷️", "Categorias",
+                  "Gerencie as categorias usadas para classificar os lançamentos. "
+                  "Use ⬆️/⬇️ para mudar a ordem (a ordem vale para todos os menus do app).")
+
+    st.subheader("👥 Membros do Workspace")
+    with st.form("form_membros_workspace"):
+        membro1_novo = st.text_input("Membro 1", value=p1, key="membro_workspace_1")
+        membro2_novo = st.text_input("Membro 2", value=p2, key="membro_workspace_2")
+        salvar_membros = st.form_submit_button("💾 Salvar membros", type="primary")
+    if salvar_membros:
+        membro1_novo = membro1_novo.strip()
+        membro2_novo = membro2_novo.strip()
+        if not membro1_novo or not membro2_novo:
+            st.error("Informe os nomes dos dois membros.")
+        elif membro1_novo.casefold() == membro2_novo.casefold():
+            st.error("Os nomes dos membros devem ser diferentes.")
+        else:
+            renomear_membros_dados(dados, (p1, p2), (membro1_novo, membro2_novo))
+            dados["membros"] = [membro1_novo, membro2_novo]
+            if salvar_dados(dados):
+                st.rerun()
+
+    st.divider()
+    with st.form("nova_cat"):
+        c1, c2 = st.columns([3, 1])
+        nova = c1.text_input("Nova categoria", placeholder="Ex: Pets", key="nova_cat_input")
+        if c2.form_submit_button("➕ Adicionar", type="primary"):
+            if nova and nova not in dados["categorias"]:
+                dados["categorias"].append(nova)
+                if salvar_dados(dados):
+                    st.success(f"Categoria '{nova}' adicionada!")
+                    st.rerun()
+            elif nova in dados["categorias"]:
+                st.warning("Essa categoria já existe.")
+
+    st.divider()
+    st.write("**Categorias existentes (na ordem em que aparecem nos menus):**")
+
+    total = len(dados["categorias"])
+    categoria_em_edicao = st.session_state.get("categoria_em_edicao")
+    if categoria_em_edicao not in dados["categorias"]:
+        categoria_em_edicao = None
+        st.session_state.pop("categoria_em_edicao", None)
+
+    for i, cat in enumerate(list(dados["categorias"])):
+        # layout: [nome] [⬆️] [⬇️] [✏️] [🗑️]
+        c1, c2, c3, c4, c5 = st.columns([4, 0.6, 0.6, 0.6, 1])
+        c1.write(f"**{i+1}.** 🏷️ {cat}")
+
+        # Botão subir
+        if c2.button(
+            "⬆️",
+            key=f"cat_up_{cat}",
+            disabled=(i == 0),
+            help="Mover para cima",
+        ):
+            cats = dados["categorias"]
+            cats[i - 1], cats[i] = cats[i], cats[i - 1]
+            if salvar_dados(dados):
+                st.rerun()
+
+        # Botão descer
+        if c3.button(
+            "⬇️",
+            key=f"cat_down_{cat}",
+            disabled=(i == total - 1),
+            help="Mover para baixo",
+        ):
+            cats = dados["categorias"]
+            cats[i + 1], cats[i] = cats[i], cats[i + 1]
+            if salvar_dados(dados):
+                st.rerun()
+
+        if c4.button("✏️", key=f"cat_edit_{cat}", help="Editar categoria"):
+            st.session_state["categoria_em_edicao"] = cat
+            categoria_em_edicao = cat
+
+        if categoria_em_edicao == cat:
+            with st.form(f"form_editar_categoria_{i}"):
+                novo_nome = st.text_input("Novo nome da categoria", value=cat)
+                salvar_edicao = st.form_submit_button("💾 Salvar alteração")
+
+            if salvar_edicao:
+                novo_nome = novo_nome.strip()
+                nomes_existentes = {
+                    categoria.strip().casefold()
+                    for categoria in dados["categorias"]
+                    if categoria != cat
+                }
+                if not novo_nome:
+                    st.error("O nome da categoria não pode ficar em branco.")
+                elif novo_nome.casefold() in nomes_existentes:
+                    st.error("Já existe uma categoria com esse nome.")
+                elif novo_nome != cat:
+                    indice = dados["categorias"].index(cat)
+                    dados["categorias"][indice] = novo_nome
+                    if cat in dados["orcamentos"]:
+                        dados["orcamentos"][novo_nome] = dados["orcamentos"].pop(cat)
+                    for lancamento in dados["lancamentos"]:
+                        if lancamento.get("categoria") == cat:
+                            lancamento["categoria"] = novo_nome
+                    if salvar_dados(dados):
+                        st.session_state.pop("categoria_em_edicao", None)
+                        st.rerun()
+                else:
+                    st.session_state.pop("categoria_em_edicao", None)
+                    st.rerun()
+
+        # Botão excluir
+        if c5.button("🗑️ Excluir", key=f"cat_del_{cat}"):
+            dados["categorias"].remove(cat)
+            dados["orcamentos"].pop(cat, None)
+            if salvar_dados(dados):
+                st.success(f"'{cat}' removida.")
+                st.rerun()
+
+
+def render_importar():
+    dados = st.session_state.dados
+    p1, p2, opcao_conjunta, _ = obter_opcoes_membros(dados)
+    opcoes_pagadores = [p1, p2]
+    cabecalho_aba("⚙️", "Importar Excel",
+                  "Importe a aba 'Lançamentos_Gastos_Cartão' do Excel. "
+                  "Linhas com 'Número de Parcelas' > 1 viram compras parceladas.")
+
+    arquivo = st.file_uploader("Selecione o arquivo .xlsx", type=["xlsx"],
+                               key="import_file_uploader")
+    if not arquivo:
+        return
+
+    try:
+        df_imp = pd.read_excel(arquivo, sheet_name="Lançamentos_Gastos_Cartão")
+        st.write("**Prévia dos dados:**")
+        st.dataframe(df_imp.head(20), use_container_width=True)
+
+        col_data = "Data"
+        col_valor = "Valor"
+        col_cat = "Categoria"
+        col_desc = "Descrição"
+        col_pessoa = "Realizada por"
+        col_parc = "Número de Parcelas"
+
+        faltando = [c for c in [col_data, col_valor, col_desc, col_pessoa]
+                    if c not in df_imp.columns]
+        if faltando:
+            st.error(f"Colunas faltando: {faltando}")
+            return
+
+        st.success(f"✅ {len(df_imp)} linhas encontradas.")
+        modo = st.radio("Modo de importação",
+                        ["Classificar tudo como Essencial",
+                         "Usar coluna Categoria (Essencial/Não Essencial)",
+                         "Definir classificação fixa"],
+                        horizontal=True, key="import_modo_radio")
+        class_fixa = "Essencial"
+        if modo == "Definir classificação fixa":
+            class_fixa = st.selectbox("Classificação", CLASSIFICACOES,
+                                      key="import_class_fixa")
+
+        if st.button("🚀 Importar", type="primary", key="btn_importar"):
+            importados = 0
+            erros = 0
+
+            for _, row in df_imp.iterrows():
+                try:
+                    data_raw = row[col_data]
+                    if pd.isna(data_raw):
+                        continue
+                    if isinstance(data_raw, str):
+                        try:
+                            data_lanc = pd.to_datetime(data_raw).date()
+                        except Exception:
+                            continue
+                    else:
+                        data_lanc = pd.to_datetime(data_raw).date()
+
+                    valor = row[col_valor]
+                    if pd.isna(valor) or not isinstance(valor, (int, float)):
+                        try:
+                            valor = float(str(valor).replace("=", "").split("*")[0])
+                        except Exception:
+                            erros += 1
+                            continue
+                    valor = float(valor)
+                    if valor <= 0:
+                        continue
+
+                    desc = str(row.get(col_desc, "—"))[:80]
+                    pessoa_raw = str(row.get(col_pessoa, opcao_conjunta)).strip()
+                    pessoa = pessoa_raw if pessoa_raw in opcoes_pagadores else opcao_conjunta
+
+                    n_parc = row.get(col_parc, 1)
+                    try:
+                        n_parc = int(float(n_parc)) if not pd.isna(n_parc) else 1
+                    except Exception:
+                        n_parc = 1
+                    n_parc = max(1, n_parc)
+
+                    if modo == "Usar coluna Categoria (Essencial/Não Essencial)":
+                        cat_val = str(row.get(col_cat, "Essencial")).strip()
+                        classificacao = cat_val if cat_val in CLASSIFICACOES else "Essencial"
+                    elif modo == "Definir classificação fixa":
+                        classificacao = class_fixa
+                    else:
+                        classificacao = "Essencial"
+
+                    categoria = "Importado"
+                    pagador = p2 if pessoa == opcao_conjunta else pessoa
+
+                    if n_parc > 1:
+                        grupo_id = str(uuid.uuid4())
+                        parcelas = calcular_parcelas(valor, n_parc)
+                        for idx, v in enumerate(parcelas):
+                            mes_ref = somar_meses(data_lanc, idx).strftime("%Y-%m")
+                            dados["lancamentos"].append({
+                                "id": str(uuid.uuid4()),
+                                "data": data_lanc.strftime("%Y-%m-%d"),
+                                "tipo": "despesa", "valor": float(v),
+                                "categoria": categoria, "classificacao": classificacao,
+                                "descricao": desc, "forma_pagamento": "Crédito",
+                                "pessoa": pessoa, "pagador": pagador,
+                                "parcela_atual": idx + 1, "total_parcelas": n_parc,
+                                "grupo_parcela": grupo_id, "valor_total": valor,
+                                "mes_referencia": mes_ref, "eh_parcela": True,
+                                "antecipado": False, "antecipado_por": None,
+                            })
+                            importados += 1
+                    else:
+                        mes_ref = data_lanc.strftime("%Y-%m")
+                        dados["lancamentos"].append({
+                            "id": str(uuid.uuid4()),
+                            "data": data_lanc.strftime("%Y-%m-%d"),
+                            "tipo": "despesa", "valor": valor,
+                            "categoria": categoria, "classificacao": classificacao,
+                            "descricao": desc, "forma_pagamento": "—",
+                            "pessoa": pessoa, "pagador": pagador,
+                            "eh_parcela": False, "mes_referencia": mes_ref,
+                            "antecipado": False, "antecipado_por": None,
+                        })
+                        importados += 1
+                except Exception:
+                    erros += 1
+                    continue
+
+            if salvar_dados(dados):
+                st.success(f"✅ {importados} lançamentos importados. {erros} erros ignorados.")
+                st.rerun()
+    except Exception as e:
+        st.error(f"Erro ao ler arquivo: {e}")
+        st.info("Verifique se a aba se chama 'Lançamentos_Gastos_Cartão'.")
