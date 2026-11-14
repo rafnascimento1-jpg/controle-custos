@@ -119,6 +119,7 @@ def dados_iniciais():
         "rendas": {},
         "dividas": [],
         "financiamentos": [],
+        "contratos": [],
         "metas": {},
         "meta_mensal": 0.0,
     }
@@ -138,6 +139,7 @@ def carregar_dados():
     dados.setdefault("rendas", {})
     dados.setdefault("dividas", [])
     dados.setdefault("financiamentos", [])
+    dados.setdefault("contratos", [])
     dados.setdefault("metas", {})
     dados.setdefault("meta_mensal", 0.0)
     dados.setdefault("membros", ["Pessoa 1", "Pessoa 2"])

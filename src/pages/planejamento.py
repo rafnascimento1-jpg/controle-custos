@@ -1,5 +1,7 @@
-from datetime import date
+import calendar
+from datetime import date, timedelta
 from html import escape as html_escape
+from urllib.parse import quote
 import uuid
 
 import pandas as pd
@@ -9,6 +11,306 @@ import streamlit as st
 from src.finance_engine import obter_opcoes_membros
 from src.firebase_service import salvar_dados
 from src.utils import cabecalho_aba, fmt_moeda, lancamentos_df, mes_ref_de, somar_meses
+
+
+def _adicionar_meses(data_base: date, meses: int) -> date:
+    total_meses = data_base.month - 1 + meses
+    ano = data_base.year + total_meses // 12
+    mes = total_meses % 12 + 1
+    dia = min(data_base.day, calendar.monthrange(ano, mes)[1])
+    return date(ano, mes, dia)
+
+
+def _gerar_link_google_agenda(contrato: dict, data_renegociacao: date) -> str:
+    titulo = f"Renegociar contrato: {contrato['empresa']}"
+    detalhes = "\n".join(
+        (
+            f"Objeto: {contrato.get('objeto') or 'Não informado'}",
+            f"Valor: {fmt_moeda(float(contrato.get('valor', 0.0)))}",
+            f"Vencimento final: {date.fromisoformat(contrato['vencimento']).strftime('%d/%m/%Y')}",
+            f"Observações: {contrato.get('observacoes') or 'Nenhuma'}",
+        )
+    )
+    data_inicio = data_renegociacao.strftime("%Y%m%d")
+    data_fim = (data_renegociacao + timedelta(days=1)).strftime("%Y%m%d")
+    return (
+        "https://calendar.google.com/calendar/render?action=TEMPLATE"
+        f"&text={quote(titulo, safe='')}"
+        f"&dates={data_inicio}/{data_fim}"
+        f"&details={quote(detalhes, safe='')}"
+    )
+
+
+def render_contratos():
+    dados = st.session_state.dados
+    contratos = dados.setdefault("contratos", [])
+    cabecalho_aba(
+        "📑",
+        "Gestão de Contratos",
+        "Acompanhe vencimentos, organize renegociações e renove contratos.",
+    )
+
+    with st.expander("➕ Cadastrar Novo Contrato", expanded=not contratos):
+        with st.form("novo_contrato"):
+            col1, col2 = st.columns(2)
+            with col1:
+                empresa = st.text_input(
+                    "Empresa *",
+                    placeholder="Ex: Empresa fornecedora",
+                    key="contrato_empresa_input",
+                )
+                objeto = st.text_input(
+                    "Objeto",
+                    placeholder="Ex: Serviço de internet",
+                    key="contrato_objeto_input",
+                )
+                valor = st.number_input(
+                    "Valor (R$)",
+                    min_value=0.0,
+                    step=10.0,
+                    format="%.2f",
+                    key="contrato_valor_input",
+                )
+            with col2:
+                vencimento = st.date_input(
+                    "Vencimento",
+                    value=date.today(),
+                    key="contrato_vencimento_input",
+                )
+                antecedencia_dias = st.number_input(
+                    "Antecedência para renegociação (dias)",
+                    min_value=0,
+                    value=30,
+                    step=1,
+                    key="contrato_antecedencia_input",
+                )
+                observacoes = st.text_area(
+                    "Observações",
+                    key="contrato_observacoes_input",
+                )
+
+            cadastrar = st.form_submit_button(
+                "💾 Cadastrar Contrato",
+                type="primary",
+            )
+
+        if cadastrar:
+            if not empresa.strip():
+                st.error("Informe o nome da empresa.")
+            else:
+                contratos.append(
+                    {
+                        "id": str(uuid.uuid4())[:8],
+                        "empresa": empresa.strip(),
+                        "objeto": objeto.strip(),
+                        "valor": float(valor),
+                        "vencimento": vencimento.strftime("%Y-%m-%d"),
+                        "antecedencia_dias": int(antecedencia_dias),
+                        "observacoes": observacoes.strip(),
+                    }
+                )
+                if salvar_dados(dados):
+                    st.success("Contrato cadastrado com sucesso!")
+                    st.rerun()
+
+    st.divider()
+    if not contratos:
+        st.info("Nenhum contrato cadastrado.")
+        return
+
+    hoje = date.today()
+    contratos_ordenados = sorted(
+        contratos,
+        key=lambda contrato: (
+            date.fromisoformat(contrato["vencimento"])
+            - timedelta(days=int(contrato.get("antecedencia_dias", 30)))
+        ),
+    )
+    for contrato in contratos_ordenados:
+        vencimento_contrato = date.fromisoformat(contrato["vencimento"])
+        data_renegociacao = vencimento_contrato - timedelta(
+            days=int(contrato.get("antecedencia_dias", 30))
+        )
+        dias_ate_renegociacao = (data_renegociacao - hoje).days
+        dias_ate_vencimento = (vencimento_contrato - hoje).days
+
+        if dias_ate_vencimento < 0:
+            status = "🔴 Vencido"
+        elif dias_ate_renegociacao <= 0:
+            status = "🟠 Renegociar agora"
+        elif dias_ate_renegociacao <= 15:
+            status = "🟡 Próximo (<= 15d)"
+        else:
+            status = "🟢 Em dia"
+
+        with st.container(border=True):
+            st.markdown(f"#### {contrato['empresa']}")
+            st.markdown(
+                f"**{status}** · Renegociar até "
+                f"**{data_renegociacao.strftime('%d/%m/%Y')}**"
+            )
+            col1, col2 = st.columns(2)
+            col1.write(f"**Objeto:** {contrato.get('objeto') or 'Não informado'}")
+            col1.write(f"**Valor:** {fmt_moeda(float(contrato.get('valor', 0.0)))}")
+            col2.write(
+                f"**Vencimento:** {vencimento_contrato.strftime('%d/%m/%Y')}"
+            )
+            col2.write(
+                f"**Prazo:** {dias_ate_vencimento} dia(s) até o vencimento"
+            )
+            if contrato.get("observacoes"):
+                st.caption(f"📝 {contrato['observacoes']}")
+
+            col_agenda, col_acoes = st.columns([1, 3])
+            col_agenda.link_button(
+                "📅 Google Agenda",
+                _gerar_link_google_agenda(contrato, data_renegociacao),
+                width="stretch",
+            )
+            with col_acoes:
+                col_renovar, col_editar, col_excluir = st.columns(3)
+                with col_renovar:
+                    with st.popover(
+                        "🔄 Renovar",
+                        use_container_width=True,
+                    ):
+                        with st.form(key=f"form_renovar_{contrato['id']}"):
+                            periodo_renovacao = st.selectbox(
+                                "Período renovado",
+                                options=[
+                                    "6 meses",
+                                    "12 meses (1 ano)",
+                                    "24 meses (2 anos)",
+                                    "Data específica",
+                                ],
+                                index=1,
+                                key=f"periodo_renovacao_{contrato['id']}",
+                            )
+                            data_especifica = st.date_input(
+                                "Novo vencimento (para data específica)",
+                                value=_adicionar_meses(vencimento_contrato, 12),
+                                help="Usada somente ao selecionar Data específica.",
+                                key=f"data_renovacao_{contrato['id']}",
+                            )
+                            novo_valor = st.number_input(
+                                "Novo valor (R$)",
+                                min_value=0.0,
+                                value=float(contrato.get("valor", 0.0)),
+                                step=10.0,
+                                format="%.2f",
+                                key=f"valor_renovacao_{contrato['id']}",
+                            )
+                            confirmar_renovacao = st.form_submit_button(
+                                "✅ Confirmar Renovação",
+                                type="primary",
+                            )
+
+                        if confirmar_renovacao:
+                            if periodo_renovacao == "6 meses":
+                                novo_vencimento = _adicionar_meses(
+                                    vencimento_contrato, 6
+                                )
+                            elif periodo_renovacao == "12 meses (1 ano)":
+                                novo_vencimento = _adicionar_meses(
+                                    vencimento_contrato, 12
+                                )
+                            elif periodo_renovacao == "24 meses (2 anos)":
+                                novo_vencimento = _adicionar_meses(
+                                    vencimento_contrato, 24
+                                )
+                            else:
+                                novo_vencimento = data_especifica
+
+                            contrato["vencimento"] = novo_vencimento.strftime(
+                                "%Y-%m-%d"
+                            )
+                            contrato["valor"] = float(novo_valor)
+                            if salvar_dados(dados):
+                                st.toast("Contrato renovado com sucesso.")
+                                st.rerun()
+
+                with col_editar:
+                    with st.popover(
+                        "✏️ Editar",
+                        use_container_width=True,
+                    ):
+                        with st.form(key=f"form_edit_{contrato['id']}"):
+                            empresa_editada = st.text_input(
+                                "Empresa *",
+                                value=contrato.get("empresa", ""),
+                                key=f"empresa_edit_{contrato['id']}",
+                            )
+                            objeto_editado = st.text_input(
+                                "Objeto",
+                                value=contrato.get("objeto", ""),
+                                key=f"objeto_edit_{contrato['id']}",
+                            )
+                            valor_editado = st.number_input(
+                                "Valor (R$)",
+                                min_value=0.0,
+                                value=float(contrato.get("valor", 0.0)),
+                                step=10.0,
+                                format="%.2f",
+                                key=f"valor_edit_{contrato['id']}",
+                            )
+                            vencimento_editado = st.date_input(
+                                "Vencimento",
+                                value=vencimento_contrato,
+                                key=f"vencimento_edit_{contrato['id']}",
+                            )
+                            antecedencia_editada = st.number_input(
+                                "Antecedência para renegociação (dias)",
+                                min_value=0,
+                                value=int(contrato.get("antecedencia_dias", 30)),
+                                step=1,
+                                key=f"antecedencia_edit_{contrato['id']}",
+                            )
+                            observacoes_editadas = st.text_area(
+                                "Observações",
+                                value=contrato.get("observacoes", ""),
+                                key=f"observacoes_edit_{contrato['id']}",
+                            )
+                            salvar_alteracoes = st.form_submit_button(
+                                "💾 Salvar Alterações",
+                                type="primary",
+                            )
+
+                        if salvar_alteracoes:
+                            if not empresa_editada.strip():
+                                st.error("Informe o nome da empresa.")
+                            else:
+                                contrato.update(
+                                    {
+                                        "empresa": empresa_editada.strip(),
+                                        "objeto": objeto_editado.strip(),
+                                        "valor": float(valor_editado),
+                                        "vencimento": vencimento_editado.strftime(
+                                            "%Y-%m-%d"
+                                        ),
+                                        "antecedencia_dias": int(
+                                            antecedencia_editada
+                                        ),
+                                        "observacoes": observacoes_editadas.strip(),
+                                    }
+                                )
+                                if salvar_dados(dados):
+                                    st.toast("Alterações salvas com sucesso.")
+                                    st.rerun()
+
+                with col_excluir:
+                    if st.button(
+                        "🗑️ Excluir",
+                        key=f"excluir_contrato_{contrato['id']}",
+                        width="stretch",
+                    ):
+                        dados["contratos"] = [
+                            item
+                            for item in contratos
+                            if item["id"] != contrato["id"]
+                        ]
+                        if salvar_dados(dados):
+                            st.success("Contrato removido.")
+                            st.rerun()
 
 
 def render_orcamentos():

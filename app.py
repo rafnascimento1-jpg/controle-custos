@@ -2,7 +2,7 @@ import streamlit as st
 
 st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
 
-from datetime import date
+from datetime import date, timedelta
 
 from src.config import aplicar_estilos
 from src.finance_engine import obter_opcoes_membros
@@ -14,7 +14,8 @@ from src.pages.analise import render_acerto, render_acertos_pendentes, render_re
 from src.pages.configuracao import render_categorias, render_importar
 from src.pages.operacao import render_lista, render_novo, render_renda
 from src.pages.planejamento import (
-    render_dividas, render_financiamentos, render_orcamentos, render_projecao,
+    render_contratos, render_dividas, render_financiamentos, render_orcamentos,
+    render_projecao,
 )
 from src.utils import fmt_moeda, get_renda, lancamentos_df, mes_ref_de, somar_meses
 
@@ -85,6 +86,21 @@ if "mes_referencia_global" not in st.session_state:
 
 def resumo_topo():
     dados = st.session_state.dados
+    contratos_para_renegociar = [
+        contrato.get("empresa", "Empresa não informada")
+        for contrato in dados.get("contratos", [])
+        if date.fromisoformat(contrato["vencimento"])
+        - timedelta(
+            days=int(contrato.get("antecedencia_dias", 30))
+        )
+        <= date.today()
+    ]
+    if contratos_para_renegociar:
+        st.warning(
+            "📑 Renegociação necessária: "
+            + ", ".join(contratos_para_renegociar)
+        )
+
     p1, p2, _, _ = obter_opcoes_membros(dados)
     if dados["lancamentos"] or dados.get("rendas"):
         df_topo = lancamentos_df(dados)
@@ -249,6 +265,7 @@ paginas_por_secao = {
         "📈 Projeção": render_projecao,
         "🏦 Financiamentos": render_financiamentos,
         "🤝 Empréstimos Concedidos": render_dividas,
+        "📑 Contratos": render_contratos,
     },
     "Análise": {
         "⚖️ Acerto de Contas": render_acerto,
