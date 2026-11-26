@@ -218,6 +218,7 @@ with st.sidebar:
          somar_meses(date.today(), 1).strftime("%Y-%m"),
          somar_meses(date.today(), -1).strftime("%Y-%m")] +
         list(dados["rendas"].keys()) +
+        list(dados.get("metas", {}).keys()) +
         [l.get("mes_referencia", "") for l in dados["lancamentos"] if l.get("mes_referencia")]
     ), reverse=True)
     meses_disponiveis = [m for m in meses_disponiveis if m]

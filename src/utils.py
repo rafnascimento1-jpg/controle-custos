@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from html import escape as html_escape
 
 import pandas as pd
@@ -69,8 +69,42 @@ def mes_ref_de(row):
 def get_renda(dados, mes, pessoa):
     return float(dados["rendas"].get(mes, {}).get(pessoa, 0.0))
 
+def _mes_referencia_valido(mes_ref):
+    if not isinstance(mes_ref, str):
+        return False
+    try:
+        datetime.strptime(mes_ref, "%Y-%m")
+    except ValueError:
+        return False
+    return len(mes_ref) == 7
+
+def obter_meta_mes(dados, mes_ref, categoria):
+    """Resolve a meta explícita, a última meta anterior e, por fim, o valor legado."""
+    metas = dados.get("metas", {})
+    if not isinstance(metas, dict) or not _mes_referencia_valido(mes_ref):
+        metas = {}
+
+    meta_mes = metas.get(mes_ref, {})
+    if isinstance(meta_mes, dict) and categoria in meta_mes:
+        return float(meta_mes[categoria])
+
+    meses_anteriores = sorted(
+        mes
+        for mes, valores in metas.items()
+        if _mes_referencia_valido(mes)
+        and mes < mes_ref
+        and isinstance(valores, dict)
+        and categoria in valores
+    )
+    if meses_anteriores:
+        return float(metas[meses_anteriores[-1]][categoria])
+
+    if categoria == "despesa_total":
+        return float(dados.get("meta_mensal", 0.0))
+    return float(dados.get("orcamentos", {}).get(categoria, 0.0))
+
 def get_meta(dados, mes):
-    return float(dados["metas"].get(mes, {}).get("despesa_total", 0.0))
+    return obter_meta_mes(dados, mes, "despesa_total")
 
 def badge(texto, cor="verde"):
     """Retorna HTML de um badge colorido no tema Dark Slate."""
@@ -102,10 +136,25 @@ def cabecalho_aba(icone, titulo, descricao):
     """, unsafe_allow_html=True)
 
 
-def salvar_meta_mensal():
+def salvar_meta_mensal(mes_ref, chave_widget):
     dados = st.session_state.dados
     valor_anterior = float(dados.get("meta_mensal", 0.0))
-    dados["meta_mensal"] = float(st.session_state["rel_meta_mensal"])
+    metas = dados.setdefault("metas", {})
+    meta_mes = metas.setdefault(mes_ref, {})
+    meta_mes_anterior = meta_mes.get("despesa_total")
+    valor_novo = float(st.session_state[chave_widget])
+    dados["meta_mensal"] = valor_novo
+    meta_mes["despesa_total"] = valor_novo
     if not salvar_dados(dados):
         dados["meta_mensal"] = valor_anterior
-        st.session_state["rel_meta_mensal"] = valor_anterior
+        if meta_mes_anterior is None:
+            meta_mes.pop("despesa_total", None)
+            if not meta_mes:
+                metas.pop(mes_ref, None)
+        else:
+            meta_mes["despesa_total"] = meta_mes_anterior
+        st.session_state[chave_widget] = (
+            float(meta_mes_anterior)
+            if meta_mes_anterior is not None
+            else obter_meta_mes(dados, mes_ref, "despesa_total")
+        )

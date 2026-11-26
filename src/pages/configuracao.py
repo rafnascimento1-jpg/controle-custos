@@ -110,6 +110,9 @@ def render_categorias():
                     dados["categorias"][indice] = novo_nome
                     if cat in dados["orcamentos"]:
                         dados["orcamentos"][novo_nome] = dados["orcamentos"].pop(cat)
+                    for metas_mes in dados.get("metas", {}).values():
+                        if isinstance(metas_mes, dict) and cat in metas_mes:
+                            metas_mes[novo_nome] = metas_mes.pop(cat)
                     for lancamento in dados["lancamentos"]:
                         if lancamento.get("categoria") == cat:
                             lancamento["categoria"] = novo_nome
@@ -124,6 +127,9 @@ def render_categorias():
         if c5.button("🗑️ Excluir", key=f"cat_del_{cat}"):
             dados["categorias"].remove(cat)
             dados["orcamentos"].pop(cat, None)
+            for metas_mes in dados.get("metas", {}).values():
+                if isinstance(metas_mes, dict):
+                    metas_mes.pop(cat, None)
             if salvar_dados(dados):
                 st.success(f"'{cat}' removida.")
                 st.rerun()

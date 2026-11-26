@@ -1,5 +1,5 @@
 import calendar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html import escape as html_escape
 from urllib.parse import quote
 import uuid
@@ -10,7 +10,10 @@ import streamlit as st
 
 from src.finance_engine import obter_opcoes_membros
 from src.firebase_service import salvar_dados
-from src.utils import cabecalho_aba, fmt_moeda, lancamentos_df, mes_ref_de, somar_meses
+from src.utils import (
+    cabecalho_aba, fmt_moeda, lancamentos_df, mes_ref_de, obter_meta_mes,
+    somar_meses,
+)
 
 
 def _adicionar_meses(data_base: date, meses: int) -> date:
@@ -313,48 +316,80 @@ def render_contratos():
                             st.rerun()
 
 
+def _salvar_meta_categoria(mes_ref, categoria, chave_widget):
+    dados = st.session_state.dados
+    metas = dados.setdefault("metas", {})
+    meta_mes = metas.setdefault(mes_ref, {})
+    valor_meta_anterior = meta_mes.get(categoria)
+    total_anterior = meta_mes.get("despesa_total")
+    valor_base_anterior = dados["orcamentos"].get(categoria)
+
+    valor_novo = float(st.session_state[chave_widget])
+    dados["orcamentos"][categoria] = valor_novo
+    meta_mes[categoria] = valor_novo
+    meta_mes["despesa_total"] = sum(
+        obter_meta_mes(dados, mes_ref, categoria_atual)
+        for categoria_atual in dados["categorias"]
+    )
+    if salvar_dados(dados):
+        return
+
+    if valor_base_anterior is None:
+        dados["orcamentos"].pop(categoria, None)
+    else:
+        dados["orcamentos"][categoria] = valor_base_anterior
+    if valor_meta_anterior is None:
+        meta_mes.pop(categoria, None)
+    else:
+        meta_mes[categoria] = valor_meta_anterior
+    if total_anterior is None:
+        meta_mes.pop("despesa_total", None)
+    else:
+        meta_mes["despesa_total"] = total_anterior
+    st.session_state[chave_widget] = obter_meta_mes(
+        dados, mes_ref, categoria
+    )
+    if not meta_mes:
+        metas.pop(mes_ref, None)
+
+
+def _excluir_meta_historica(mes_ref, categoria):
+    dados = st.session_state.dados
+    metas = dados.get("metas", {})
+    meta_mes = metas.get(mes_ref) if isinstance(metas, dict) else None
+    if not isinstance(meta_mes, dict) or categoria not in meta_mes:
+        st.error("Esse registro não está mais disponível. Atualize o histórico.")
+        return False
+
+    meta_mes_anterior = meta_mes.copy()
+    meta_mes.pop(categoria)
+    if not meta_mes:
+        metas.pop(mes_ref)
+
+    if salvar_dados(dados):
+        return True
+
+    metas[mes_ref] = meta_mes_anterior
+    return False
+
+
+def _formatar_categoria_historico(categoria):
+    if categoria == "despesa_total":
+        return "Meta total de despesa"
+    return categoria
+
+
 def render_orcamentos():
     dados = st.session_state.dados
     cabecalho_aba("🎯", "Orçamentos",
                   "Defina metas por categoria e acompanhe o quanto já gastou no mês.")
 
     df = lancamentos_df(dados)
-    mes_global = st.session_state.mes_referencia_global
-    meses_disponiveis = set()
-    meses_disponiveis.add(date.today().strftime("%Y-%m"))
-    meses_disponiveis.add(mes_global)
-    if not df.empty:
-        meses_disponiveis |= set(df["mes_referencia"].dropna().tolist())
-
-    opcoes_orc = sorted(meses_disponiveis, reverse=True)
-    index_orc_padrao = opcoes_orc.index(mes_global) if mes_global in opcoes_orc else 0
-
-    mes_atual = st.selectbox("Mês de referência dos orçamentos", options=opcoes_orc,
-                             index=index_orc_padrao,
-                             format_func=lambda m: f"{m[5:]}/{m[:4]}",
-                             key="orc_mes_sel")
-
-    orcamentos_alterados = False
-    for cat in dados["categorias"]:
-        valor_orcamento = float(
-            st.session_state.get(
-                f"orc_{cat}", dados["orcamentos"].get(cat, 0.0)
-            )
-        )
-        if valor_orcamento != float(dados["orcamentos"].get(cat, 0.0)):
-            dados["orcamentos"][cat] = valor_orcamento
-            orcamentos_alterados = True
-
-    meta_total = sum(
-        float(dados["orcamentos"].get(cat, 0.0))
-        for cat in dados["categorias"]
+    mes_atual = st.session_state.mes_referencia_global
+    st.info(
+        f"Metas visualizadas e editadas para **{mes_atual[5:]}/{mes_atual[:4]}**. "
+        "Meses futuros sem meta explícita herdam a meta mais recente anterior."
     )
-    meta_mes = dados["metas"].setdefault(mes_atual, {})
-    if float(meta_mes.get("despesa_total", 0.0)) != meta_total:
-        meta_mes["despesa_total"] = meta_total
-        orcamentos_alterados = True
-    if orcamentos_alterados:
-        salvar_dados(dados)
 
     if not df.empty:
         df_mes = df[(df["tipo"] == "despesa") &
@@ -362,6 +397,12 @@ def render_orcamentos():
     else:
         df_mes = pd.DataFrame()
 
+    metas_mes = dados.get("metas", {}).get(mes_atual, {})
+    valores_orcamento = {
+        cat: obter_meta_mes(dados, mes_atual, cat)
+        for cat in dados["categorias"]
+    }
+    meta_total = sum(valores_orcamento.values())
     gasto_total = float(df_mes["valor"].sum()) if not df_mes.empty else 0.0
     saldo_total = meta_total - gasto_total
     texto_saldo = (
@@ -457,17 +498,13 @@ def render_orcamentos():
     for cat in dados["categorias"]:
         c1, c2, c3 = st.columns([2, 2, 5])
         c1.write(f"**{cat}**")
-        valor_atual = float(dados["orcamentos"].get(cat, 0))
+        valor_atual = valores_orcamento[cat]
+        chave_widget = f"orc_{mes_atual}_{cat}"
         novo_valor = c2.number_input(f"Limite {cat}", min_value=0.0, step=10.0,
-                                     value=valor_atual, key=f"orc_{cat}",
-                                     label_visibility="collapsed", format="%.2f")
-        if novo_valor != valor_atual:
-            dados["orcamentos"][cat] = novo_valor
-            dados["metas"].setdefault(mes_atual, {})["despesa_total"] = sum(
-                float(dados["orcamentos"].get(categoria, 0.0))
-                for categoria in dados["categorias"]
-            )
-            salvar_dados(dados)
+                                     value=valor_atual, key=chave_widget,
+                                     label_visibility="collapsed", format="%.2f",
+                                     on_change=_salvar_meta_categoria,
+                                     args=(mes_atual, cat, chave_widget))
         if novo_valor > 0:
             gasto = float(df_mes[df_mes["categoria"] == cat]["valor"].sum())
             pct = gasto / novo_valor
@@ -507,6 +544,157 @@ def render_orcamentos():
                 unsafe_allow_html=True,
             )
 
+    with st.expander("📚 Histórico de metas mensais", expanded=False):
+        historico = []
+        for mes, valores in dados.get("metas", {}).items():
+            if not isinstance(valores, dict):
+                continue
+            try:
+                datetime.strptime(mes, "%Y-%m")
+            except (TypeError, ValueError):
+                continue
+            if len(mes) != 7:
+                continue
+            for categoria, valor in valores.items():
+                historico.append(
+                    {"mes_ref": mes, "categoria": categoria, "valor": float(valor)}
+                )
+        historico.sort(
+            key=lambda registro: (registro["mes_ref"], registro["categoria"]),
+            reverse=True,
+        )
+
+        if not historico:
+            st.info("Ainda não há registros explícitos no histórico de metas.")
+        else:
+            categorias_historico = sorted(
+                {registro["categoria"] for registro in historico}
+            )
+            meses_historico = sorted(
+                {registro["mes_ref"] for registro in historico}
+            )
+            anos_historico = sorted(
+                {mes[:4] for mes in meses_historico}, reverse=True
+            )
+            filtro_colunas = st.columns(3)
+            categoria_filtro = filtro_colunas[0].selectbox(
+                "Categoria",
+                options=["Todas", *categorias_historico],
+                format_func=_formatar_categoria_historico,
+                key="orc_historico_filtro_categoria",
+            )
+            periodo_filtro = filtro_colunas[1].selectbox(
+                "Período",
+                options=["Todos", "Ano", "Intervalo de meses"],
+                key="orc_historico_filtro_periodo",
+            )
+
+            mes_inicio = mes_fim = None
+            if periodo_filtro == "Ano":
+                ano_filtro = filtro_colunas[2].selectbox(
+                    "Ano",
+                    options=anos_historico,
+                    key="orc_historico_filtro_ano",
+                )
+            elif periodo_filtro == "Intervalo de meses":
+                meses_c1, meses_c2 = st.columns(2)
+                mes_inicio = meses_c1.selectbox(
+                    "De",
+                    options=meses_historico,
+                    format_func=lambda mes: f"{mes[5:]}/{mes[:4]}",
+                    key="orc_historico_mes_inicio",
+                )
+                mes_fim = meses_c2.selectbox(
+                    "Até",
+                    options=meses_historico,
+                    index=len(meses_historico) - 1,
+                    format_func=lambda mes: f"{mes[5:]}/{mes[:4]}",
+                    key="orc_historico_mes_fim",
+                )
+            else:
+                ano_filtro = None
+
+            historico_filtrado = [
+                registro
+                for registro in historico
+                if (
+                    categoria_filtro == "Todas"
+                    or registro["categoria"] == categoria_filtro
+                )
+                and (
+                    periodo_filtro != "Ano"
+                    or registro["mes_ref"].startswith(f"{ano_filtro}-")
+                )
+                and (
+                    periodo_filtro != "Intervalo de meses"
+                    or min(mes_inicio, mes_fim)
+                    <= registro["mes_ref"]
+                    <= max(mes_inicio, mes_fim)
+                )
+            ]
+            historico_filtrado.sort(
+                key=lambda registro: (
+                    registro["mes_ref"], registro["categoria"]
+                ),
+                reverse=True,
+            )
+
+            if historico_filtrado:
+                st.dataframe(
+                    pd.DataFrame(
+                        [
+                            {
+                                "Mês de vigência": (
+                                    f"{registro['mes_ref'][5:]}/"
+                                    f"{registro['mes_ref'][:4]}"
+                                ),
+                                "Categoria": _formatar_categoria_historico(
+                                    registro["categoria"]
+                                ),
+                                "Valor": fmt_moeda(registro["valor"]),
+                            }
+                            for registro in historico_filtrado
+                        ]
+                    ),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+                opcoes_exclusao = [
+                    (registro["mes_ref"], registro["categoria"])
+                    for registro in historico_filtrado
+                ]
+                registro_selecionado = st.selectbox(
+                    "Registro para excluir",
+                    options=opcoes_exclusao,
+                    format_func=lambda registro: (
+                        f"{registro[0][5:]}/{registro[0][:4]} — "
+                        f"{_formatar_categoria_historico(registro[1])}"
+                    ),
+                    key="orc_historico_registro_exclusao",
+                )
+                mes_exclusao, categoria_exclusao = registro_selecionado
+                chave_confirmacao = (
+                    "orc_historico_confirmar_"
+                    f"{mes_exclusao}_{categoria_exclusao}"
+                )
+                confirmar_exclusao = st.checkbox(
+                    "Confirmo a exclusão definitiva deste registro",
+                    key=chave_confirmacao,
+                )
+                if st.button(
+                    "🗑️ Excluir registro selecionado",
+                    key=(
+                        "orc_historico_excluir_"
+                        f"{mes_exclusao}_{categoria_exclusao}"
+                    ),
+                    disabled=not confirmar_exclusao,
+                ):
+                    if _excluir_meta_historica(
+                        mes_exclusao, categoria_exclusao
+                    ):
+                        st.rerun()
+            else:
+                st.info("Nenhum registro corresponde aos filtros selecionados.")
 
 def render_projecao():
     dados = st.session_state.dados

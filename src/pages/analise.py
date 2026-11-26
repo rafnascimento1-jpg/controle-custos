@@ -13,7 +13,7 @@ from src.finance_engine import (
 from src.firebase_service import salvar_dados
 from src.utils import (
     cabecalho_aba, fmt_moeda, get_renda, lancamentos_df, mes_ref_de,
-    salvar_meta_mensal, somar_meses,
+    obter_meta_mes, salvar_meta_mensal, somar_meses,
 )
 
 
@@ -539,17 +539,17 @@ def render_relatorios():
 
     st.divider()
     st.subheader("Evolução de gastos vs meta mensal (Últimos 12 meses + Próximo mês)")
-    st.session_state.setdefault(
-        "rel_meta_mensal",
-        float(dados.get("meta_mensal", 0.0)),
-    )
-    meta_mensal = st.number_input(
-        "Meta Mensal (R$)",
+    mes_meta_ativa = st.session_state.mes_referencia_global
+    chave_meta_mensal = f"rel_meta_mensal_{mes_meta_ativa}"
+    st.number_input(
+        f"Meta mensal de {mes_meta_ativa[5:]}/{mes_meta_ativa[:4]} (R$)",
         min_value=0.0,
         step=100.0,
         format="%.2f",
-        key="rel_meta_mensal",
+        value=obter_meta_mes(dados, mes_meta_ativa, "despesa_total"),
+        key=chave_meta_mensal,
         on_change=salvar_meta_mensal,
+        args=(mes_meta_ativa, chave_meta_mensal),
         help="Defina o limite mensal para comparar com os gastos de cada mês.",
     )
 
@@ -584,7 +584,10 @@ def render_relatorios():
             .reset_index()
         )
 
-    agg_mes["meta_mensal"] = meta_mensal
+    agg_mes["meta_mensal"] = [
+        obter_meta_mes(dados, mes, "despesa_total")
+        for mes in agg_mes["mes"]
+    ]
 
     # 4. Renderiza o gráfico destacando o próximo mês
     # Dica visual: a barra do próximo mês pode ter uma cor levemente diferente ou borda tracejada
