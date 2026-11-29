@@ -122,6 +122,17 @@ def dados_iniciais():
         "contratos": [],
         "metas": {},
         "meta_mensal": 0.0,
+        "preset_lancamento": {
+            "ativo": False,
+            "tipo": "Despesa",
+            "forma_pagamento": "PIX",
+            "categoria": CATEGORIAS_PADRAO[0],
+            "pessoa": "Pessoa 1",
+            "pagador": "Pessoa 1",
+            "classificacao": "Essencial",
+            "mes_referencia_modo": "padrao",
+            "mes_referencia_especifico": None,
+        },
     }
 
 def carregar_dados():
@@ -143,6 +154,30 @@ def carregar_dados():
     dados.setdefault("metas", {})
     dados.setdefault("meta_mensal", 0.0)
     dados.setdefault("membros", ["Pessoa 1", "Pessoa 2"])
+    categorias_preset = dados.get("categorias")
+    categoria_preset = (
+        categorias_preset[0]
+        if isinstance(categorias_preset, list) and categorias_preset else None
+    )
+    membros_preset = dados.get("membros")
+    pessoa_preset = (
+        membros_preset[0]
+        if isinstance(membros_preset, list) and membros_preset else "Pessoa 1"
+    )
+    dados.setdefault(
+        "preset_lancamento",
+        {
+            "ativo": False,
+            "tipo": "Despesa",
+            "forma_pagamento": "PIX",
+            "categoria": categoria_preset,
+            "pessoa": pessoa_preset,
+            "pagador": pessoa_preset,
+            "classificacao": "Essencial",
+            "mes_referencia_modo": "padrao",
+            "mes_referencia_especifico": None,
+        },
+    )
     dados.setdefault("modo_divisao_padrao", "50/50")
     dados.setdefault("porcentagem_manual_p1", 50.0)
     if dados["modo_divisao_padrao"] not in {"50/50", "proporcional", "manual"}:

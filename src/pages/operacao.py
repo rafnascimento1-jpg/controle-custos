@@ -14,12 +14,134 @@ from src.utils import (
 )
 
 
+def _mes_preset_para_data(mes):
+    if not isinstance(mes, str):
+        return None
+    try:
+        return datetime.strptime(mes, "%Y-%m").date().replace(day=1)
+    except ValueError:
+        return None
+
+
+def _aplicar_preset_novo(
+    preset, categorias, opcoes_pessoas, opcoes_pagadores, mes_global, force=False
+):
+    tipo = preset.get("tipo")
+    if tipo not in ("Despesa", "Receita"):
+        tipo = "Despesa"
+    forma = preset.get("forma_pagamento")
+    if forma not in FORMAS_PAGAMENTO:
+        forma = FORMAS_PAGAMENTO[0]
+    categoria = preset.get("categoria")
+    if categoria not in categorias:
+        categoria = categorias[0]
+    pessoa = preset.get("pessoa")
+    if pessoa not in opcoes_pessoas:
+        pessoa = opcoes_pessoas[0]
+    pagador = preset.get("pagador")
+    if pagador not in opcoes_pagadores:
+        pagador = pessoa if pessoa in opcoes_pagadores else opcoes_pagadores[0]
+    classificacao = preset.get("classificacao")
+    if classificacao not in CLASSIFICACOES:
+        classificacao = CLASSIFICACOES[0]
+
+    valores = {
+        "novo_tipo": (tipo, ("Despesa", "Receita")),
+        "novo_forma": (forma, FORMAS_PAGAMENTO),
+        "novo_categoria": (categoria, categorias),
+        "novo_pessoa": (pessoa, opcoes_pessoas),
+        "novo_pagador": (pagador, opcoes_pagadores),
+        "novo_classificacao": (classificacao, CLASSIFICACOES),
+    }
+    for key, (value, opcoes) in valores.items():
+        if force or key not in st.session_state or st.session_state[key] not in opcoes:
+            st.session_state[key] = value
+
+    tipo_efetivo = st.session_state["novo_tipo"]
+    forma_efetiva = st.session_state["novo_forma"]
+    modo_mes = preset.get("mes_referencia_modo", "padrao")
+    if modo_mes in ("mes_global", "mes_especifico"):
+        mes = (
+            mes_global if modo_mes == "mes_global"
+            else preset.get("mes_referencia_especifico")
+        )
+        mes_data = _mes_preset_para_data(mes)
+        if mes_data is not None:
+            for key in ("novo_mes_primeira", "novo_mes_ref_input", "novo_mes_ref_avista"):
+                if force or key not in st.session_state:
+                    st.session_state[key] = mes_data
+            if tipo_efetivo == "Despesa" and forma_efetiva != "Crédito":
+                if force or "novo_lancar_futuro" not in st.session_state:
+                    st.session_state["novo_lancar_futuro"] = True
+    elif force:
+        st.session_state["novo_lancar_futuro"] = False
+        for key in ("novo_mes_primeira", "novo_mes_ref_input", "novo_mes_ref_avista"):
+            st.session_state.pop(key, None)
+
+
 def render_novo():
     dados = st.session_state.dados
     p1, p2, opcao_conjunta, opcoes_pessoas = obter_opcoes_membros(dados)
     opcoes_pagadores = [p1, p2]
+    categorias = dados.get("categorias", []) or ["Outros"]
     cabecalho_aba("➕", "Novo Lançamento",
                   "Registre despesas e receitas. Compras no crédito podem ser parceladas.")
+
+    preset = dados.get("preset_lancamento", {})
+    preset_ativo = isinstance(preset, dict) and preset.get("ativo") is True
+    if "novo_preset_ignorado" not in st.session_state:
+        st.session_state["novo_preset_ignorado"] = False
+
+    if preset_ativo:
+        if (
+            not st.session_state["novo_preset_ignorado"]
+            and not st.session_state.get("novo_preset_inicializado", False)
+        ):
+            _aplicar_preset_novo(
+                preset, categorias, opcoes_pessoas, opcoes_pagadores,
+                st.session_state.get("mes_referencia_global", ""),
+            )
+            st.session_state["novo_preset_inicializado"] = True
+
+        col_preset_aplicar, col_preset_ignorar = st.columns(2)
+        if col_preset_aplicar.button("🎛️ Aplicar preset", key="btn_aplicar_preset_novo"):
+            _aplicar_preset_novo(
+                preset, categorias, opcoes_pessoas, opcoes_pagadores,
+                st.session_state.get("mes_referencia_global", ""), force=True,
+            )
+            st.session_state["novo_preset_ignorado"] = False
+            st.session_state["novo_preset_inicializado"] = True
+        if not st.session_state["novo_preset_ignorado"]:
+            if col_preset_ignorar.button(
+                "Ignorar preset neste lançamento", key="btn_ignorar_preset_novo"
+            ):
+                st.session_state.update({
+                    "novo_tipo": "Despesa",
+                    "novo_forma": FORMAS_PAGAMENTO[0],
+                    "novo_categoria": categorias[0],
+                    "novo_pessoa": opcoes_pessoas[0],
+                    "novo_pagador": opcoes_pagadores[0],
+                    "novo_classificacao": CLASSIFICACOES[0],
+                    "novo_lancar_futuro": False,
+                    "novo_preset_ignorado": True,
+                })
+                for key in (
+                    "novo_mes_primeira", "novo_mes_ref_input", "novo_mes_ref_avista"
+                ):
+                    st.session_state.pop(key, None)
+        else:
+            col_preset_ignorar.caption("Preset ignorado neste formulário.")
+
+    for key, opcoes, fallback in (
+        ("novo_tipo", ["Despesa", "Receita"], "Despesa"),
+        ("novo_forma", FORMAS_PAGAMENTO, FORMAS_PAGAMENTO[0]),
+        ("novo_categoria", categorias, categorias[0]),
+        ("novo_pessoa", opcoes_pessoas, opcoes_pessoas[0]),
+        ("novo_pagador", opcoes_pagadores, opcoes_pagadores[0]),
+        ("novo_classificacao", CLASSIFICACOES, CLASSIFICACOES[0]),
+    ):
+        if key in st.session_state and st.session_state[key] not in opcoes:
+            st.session_state[key] = fallback
 
     if st.session_state.get("mensagem_sucesso_salvar"):
         st.success(st.session_state["mensagem_sucesso_salvar"])
@@ -50,7 +172,7 @@ def render_novo():
             valor_input = st.number_input("Valor (R$)", min_value=0.0, step=0.01,
                                           format="%.2f", value=0.0, key="novo_valor")
     with col4:
-        categoria = st.selectbox("Categoria", dados["categorias"],
+        categoria = st.selectbox("Categoria", categorias,
                                  index=0, key="novo_categoria")
     with col5:
         pessoa = st.selectbox("Para quem é o gasto", opcoes_pessoas, key="novo_pessoa")
@@ -87,6 +209,18 @@ def render_novo():
         pagador = pessoa
 
     mes_referencia_escolhido = None
+    if preset_ativo and not st.session_state["novo_preset_ignorado"]:
+        modo_mes_preset = preset.get("mes_referencia_modo", "padrao")
+        if modo_mes_preset == "mes_global":
+            mes_referencia_escolhido = st.session_state.get("mes_referencia_global")
+        elif modo_mes_preset == "mes_especifico":
+            mes_referencia_escolhido = preset.get("mes_referencia_especifico")
+        if mes_referencia_escolhido and tipo == "Receita":
+            mes_referencia_escolhido = (
+                mes_referencia_escolhido
+                if _mes_preset_para_data(mes_referencia_escolhido)
+                else None
+            )
     n_parcelas = 1
     parcela_inicial = 1
     mes_primeira = None

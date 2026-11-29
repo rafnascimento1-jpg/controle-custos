@@ -11,7 +11,9 @@ from src.firebase_service import (
     solicitar_redefinicao_senha,
 )
 from src.pages.analise import render_acerto, render_acertos_pendentes, render_relatorios
-from src.pages.configuracao import render_categorias, render_importar
+from src.pages.configuracao import (
+    render_categorias, render_importar, render_preset_lancamento,
+)
 from src.pages.operacao import render_lista, render_novo, render_renda
 from src.pages.planejamento import (
     render_contratos, render_dividas, render_financiamentos, render_orcamentos,
@@ -275,6 +277,7 @@ paginas_por_secao = {
     },
     "Configuração": {
         "🏷️ Categorias": render_categorias,
+        "🎛️ Preset de Lançamentos": render_preset_lancamento,
         "⚙️ Importar Excel": render_importar,
     },
 }

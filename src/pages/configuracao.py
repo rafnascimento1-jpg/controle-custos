@@ -1,12 +1,167 @@
 import uuid
+from datetime import date, datetime
 
 import pandas as pd
 import streamlit as st
 
-from src.config import CLASSIFICACOES
+from src.config import CLASSIFICACOES, FORMAS_PAGAMENTO
 from src.finance_engine import obter_opcoes_membros, renomear_membros_dados
 from src.firebase_service import salvar_dados
 from src.utils import cabecalho_aba, calcular_parcelas, somar_meses
+
+
+def render_preset_lancamento():
+    dados = st.session_state.dados
+    p1, p2, _, opcoes_pessoas = obter_opcoes_membros(dados)
+    opcoes_pagadores = [p1, p2]
+    categorias = dados.get("categorias", [])
+    preset = dados.get("preset_lancamento", {})
+    if not isinstance(preset, dict):
+        preset = {}
+    categoria_salva = preset.get("categoria")
+    pessoa_salva = preset.get("pessoa")
+    pagador_salvo = preset.get("pagador")
+
+    categoria_valida = categoria_salva in categorias
+    pessoa_valida = pessoa_salva in opcoes_pessoas
+    pagador_valido = pagador_salvo in opcoes_pagadores
+    if preset.get("ativo") and not categoria_valida:
+        st.warning("A categoria do preset não existe mais. Escolha uma categoria válida.")
+    if preset.get("ativo") and not pessoa_valida:
+        st.warning("A pessoa do preset foi removida ou renomeada. Escolha uma pessoa válida.")
+    if preset.get("ativo") and not pagador_valido:
+        st.warning("O pagador do preset foi removido ou renomeado. Escolha um pagador válido.")
+
+    formas_preset = preset.get("forma_pagamento")
+    tipo_preset = preset.get("tipo")
+    forma_padrao = formas_preset if formas_preset in FORMAS_PAGAMENTO else "PIX"
+    tipo_padrao = tipo_preset if tipo_preset in ("Despesa", "Receita") else "Despesa"
+    classificacao_padrao = (
+        preset.get("classificacao")
+        if preset.get("classificacao") in CLASSIFICACOES else CLASSIFICACOES[0]
+    )
+    modo_padrao = preset.get("mes_referencia_modo")
+    if modo_padrao not in ("padrao", "mes_global", "mes_especifico"):
+        modo_padrao = "padrao"
+    mes_especifico = date.today().replace(day=1)
+    mes_salvo = preset.get("mes_referencia_especifico")
+    if isinstance(mes_salvo, str):
+        try:
+            mes_especifico = datetime.strptime(mes_salvo, "%Y-%m").date()
+        except ValueError:
+            pass
+
+    categoria_padrao = (
+        categoria_salva if categoria_valida else (categorias[0] if categorias else None)
+    )
+    pessoa_padrao = pessoa_salva if pessoa_valida else p1
+    pagador_padrao = pagador_salvo if pagador_valido else p1
+
+    for key, value, options in (
+        ("preset_cfg_tipo", tipo_padrao, ["Despesa", "Receita"]),
+        ("preset_cfg_forma", forma_padrao, FORMAS_PAGAMENTO),
+        ("preset_cfg_categoria", categoria_padrao, categorias),
+        ("preset_cfg_pessoa", pessoa_padrao, opcoes_pessoas),
+        ("preset_cfg_pagador", pagador_padrao, opcoes_pagadores),
+        ("preset_cfg_classificacao", classificacao_padrao, CLASSIFICACOES),
+        ("preset_cfg_mes_modo", modo_padrao,
+         ["padrao", "mes_global", "mes_especifico"]),
+    ):
+        if key not in st.session_state or st.session_state[key] not in options:
+            st.session_state[key] = value
+
+    cabecalho_aba(
+        "🎛️", "Preset de Lançamentos",
+        "Configure os valores iniciais usados ao criar um novo lançamento.",
+    )
+    if st.button("↩️ Restaurar padrão", key="btn_restaurar_preset"):
+        dados["preset_lancamento"] = {
+            "ativo": False,
+            "tipo": "Despesa",
+            "forma_pagamento": "PIX",
+            "categoria": categorias[0] if categorias else None,
+            "pessoa": p1,
+            "pagador": p1,
+            "classificacao": CLASSIFICACOES[0],
+            "mes_referencia_modo": "padrao",
+            "mes_referencia_especifico": None,
+        }
+        for key in (
+            "preset_cfg_tipo", "preset_cfg_forma", "preset_cfg_categoria",
+            "preset_cfg_pessoa", "preset_cfg_pagador",
+            "preset_cfg_classificacao", "preset_cfg_mes_modo",
+            "preset_cfg_mes_data", "preset_cfg_ativo",
+        ):
+            st.session_state.pop(key, None)
+        if salvar_dados(dados):
+            st.success("Preset padrão restaurado.")
+            st.rerun()
+
+    with st.form("form_preset_lancamento"):
+        ativo = st.toggle(
+            "Ativar preset para novos lançamentos",
+            value=bool(preset.get("ativo", False)),
+            key="preset_cfg_ativo",
+        )
+        tipo = st.selectbox(
+            "Tipo", ["Despesa", "Receita"], key="preset_cfg_tipo"
+        )
+        forma = st.selectbox(
+            "Forma de pagamento (para despesas)",
+            FORMAS_PAGAMENTO,
+            key="preset_cfg_forma",
+        )
+        if categorias:
+            categoria = st.selectbox(
+                "Categoria", categorias, key="preset_cfg_categoria"
+            )
+        else:
+            categoria = None
+            st.warning("Cadastre ao menos uma categoria para incluí-la no preset.")
+        pessoa = st.selectbox(
+            "Pessoa", opcoes_pessoas, key="preset_cfg_pessoa"
+        )
+        pagador = st.selectbox(
+            "Pagador", opcoes_pagadores, key="preset_cfg_pagador"
+        )
+        classificacao = st.selectbox(
+            "Classificação", CLASSIFICACOES, key="preset_cfg_classificacao"
+        )
+        mes_modo = st.selectbox(
+            "Mês de referência",
+            ["padrao", "mes_global", "mes_especifico"],
+            format_func={
+                "padrao": "Padrão do lançamento",
+                "mes_global": "Mês de referência global",
+                "mes_especifico": "Mês específico",
+            }.get,
+            key="preset_cfg_mes_modo",
+        )
+        mes_data = st.date_input(
+            "Mês específico",
+            value=mes_especifico,
+            help="Usado somente quando o modo de referência for mês específico.",
+            key="preset_cfg_mes_data",
+        )
+        salvar = st.form_submit_button("💾 Salvar preset", type="primary")
+
+    if salvar:
+        dados["preset_lancamento"] = {
+            "ativo": ativo,
+            "tipo": tipo,
+            "forma_pagamento": forma if tipo == "Despesa" else "—",
+            "categoria": categoria,
+            "pessoa": pessoa,
+            "pagador": pagador if tipo == "Despesa" else pessoa,
+            "classificacao": classificacao,
+            "mes_referencia_modo": mes_modo,
+            "mes_referencia_especifico": (
+                mes_data.strftime("%Y-%m") if mes_modo == "mes_especifico" else None
+            ),
+        }
+        if salvar_dados(dados):
+            st.success("Preset salvo no workspace.")
+            st.rerun()
 
 
 def render_categorias():
