@@ -17,6 +17,20 @@ from src.utils import (
 )
 
 
+def _moeda_grafico(valor):
+    if not st.session_state.get("mostrar_valores", True):
+        return "R$ •••"
+    return fmt_moeda(valor)
+
+
+def _estilo_grafico(fig, margem=None):
+    fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=margem or dict(t=40, b=30, l=20, r=20),
+    )
+
+
 def render_acerto():
     dados = st.session_state.dados
     p1, p2, opcao_conjunta, _ = obter_opcoes_membros(dados)
@@ -275,6 +289,7 @@ def render_acertos_pendentes():
 def render_relatorios():
     dados = st.session_state.dados
     p1, p2, _, opcoes_pessoas = obter_opcoes_membros(dados)
+    mostrar_valores = st.session_state.get("mostrar_valores", True)
     cabecalho_aba("📊", "Relatórios",
                   "Análises por período, pessoa, categoria e classificação Essencial/Não Essencial.")
 
@@ -449,15 +464,38 @@ def render_relatorios():
         with col_p1:
             fig = px.pie(agg_pessoa, values="valor", names="pessoa", hole=0.4,
                          title="Distribuição por pessoa")
-            fig.update_traces(textposition='inside', textinfo='percent+label')
+            fig.update_traces(
+                textposition="inside",
+                textinfo="percent+label" if mostrar_valores else "percent",
+                hovertemplate=(
+                    "%{label}<br>%{customdata}<br>%{percent}<extra></extra>"
+                    if mostrar_valores else
+                    "%{label}<br>%{percent}<extra></extra>"
+                ),
+                customdata=agg_pessoa["valor"].map(_moeda_grafico),
+            )
+            _estilo_grafico(fig)
             st.plotly_chart(fig, use_container_width=True, key="rel_pie_pessoa")
         with col_p2:
             agg_cat_pessoa = df_desp_pessoa.groupby(["categoria", "pessoa"])["valor"].sum().reset_index()
+            ordem_categorias = (
+                agg_cat_pessoa.groupby("categoria")["valor"].sum()
+                .sort_values(ascending=False).index.tolist()
+            )
             fig = px.bar(agg_cat_pessoa, x="categoria", y="valor", color="pessoa",
                          barmode="stack",
                          labels={"categoria": "Categoria", "valor": "R$", "pessoa": "Pessoa"},
                          title="Gastos por categoria e pessoa")
-            fig.update_traces(texttemplate='R$ %{y:,.2f}', textposition='inside')
+            for trace in fig.data:
+                valores = [float(v) for v in trace.y]
+                trace.customdata = [_moeda_grafico(v) for v in valores]
+                trace.hovertemplate = (
+                    "%{x}<br>%{fullData.name}: %{customdata}<extra></extra>"
+                    if mostrar_valores else
+                    "%{x}<br>%{fullData.name}<extra></extra>"
+                )
+            fig.update_xaxes(categoryorder="array", categoryarray=ordem_categorias)
+            _estilo_grafico(fig)
             st.plotly_chart(fig, use_container_width=True, key="rel_bar_cat_pessoa")
     else:
         st.info("Sem despesas no período.")
@@ -472,13 +510,37 @@ def render_relatorios():
             fig = px.pie(agg_class, values="valor", names="classificacao", hole=0.4,
                          title="Distribuição por classificação", color="classificacao",
                          color_discrete_map={"Essencial": "#10b981", "Não Essencial": "#f59e0b"})
-            fig.update_traces(textposition='inside', textinfo='percent+label')
+            fig.update_traces(
+                textposition="inside",
+                textinfo="percent+label" if mostrar_valores else "percent",
+                customdata=agg_class["valor"].map(_moeda_grafico),
+                hovertemplate=(
+                    "%{label}<br>%{customdata}<br>%{percent}<extra></extra>"
+                    if mostrar_valores else
+                    "%{label}<br>%{percent}<extra></extra>"
+                ),
+            )
+            _estilo_grafico(fig)
             st.plotly_chart(fig, use_container_width=True, key="rel_pie_class")
         with col_e2:
             df_cat_class = df_desp_class.groupby(["categoria", "classificacao"])["valor"].sum().reset_index()
+            ordem_categorias = (
+                df_cat_class.groupby("categoria")["valor"].sum()
+                .sort_values(ascending=False).index.tolist()
+            )
             fig = px.bar(df_cat_class, x="categoria", y="valor", color="classificacao",
                          barmode="stack", title="Categorias por classificação",
                          color_discrete_map={"Essencial": "#10b981", "Não Essencial": "#f59e0b"})
+            fig.update_xaxes(categoryorder="array", categoryarray=ordem_categorias)
+            for trace in fig.data:
+                valores = [float(v) for v in trace.y]
+                trace.customdata = [_moeda_grafico(v) for v in valores]
+                trace.hovertemplate = (
+                    "%{x}<br>%{customdata}<extra></extra>"
+                    if mostrar_valores else
+                    "%{x}<extra></extra>"
+                )
+            _estilo_grafico(fig)
             st.plotly_chart(fig, use_container_width=True, key="rel_bar_class")
 
     st.divider()
@@ -491,7 +553,17 @@ def render_relatorios():
                      barmode="group",
                      labels={"mes": "Mês", "valor": "R$", "pessoa": "Pessoa"},
                      title="Despesas mensais por pessoa")
-        fig.update_traces(texttemplate='R$ %{y:,.2f}', textposition='outside')
+        for trace in fig.data:
+            valores = [float(v) for v in trace.y]
+            trace.customdata = [_moeda_grafico(v) for v in valores]
+            trace.hovertemplate = (
+                "%{x}<br>%{customdata}<extra></extra>"
+                if mostrar_valores else
+                "%{x}<extra></extra>"
+            )
+        fig.update_layout(barmode="group")
+        fig.update_xaxes(categoryorder="array", categoryarray=sorted(agg_mes_pessoa["mes"].unique()))
+        _estilo_grafico(fig)
         st.plotly_chart(fig, use_container_width=True, key="rel_bar_evol_pessoa")
 
     st.divider()
@@ -501,41 +573,65 @@ def render_relatorios():
         df_desp = df_f[df_f["tipo"] == "despesa"]
         if not df_desp.empty:
             agg = df_desp.groupby("categoria")["valor"].sum().reset_index()
+            agg = agg.sort_values("valor", ascending=False)
             fig = px.pie(agg, values="valor", names="categoria", hole=0.4,
                          title="Distribuição das despesas")
-            fig.update_traces(textposition='inside', textinfo='percent+label')
+            fig.update_traces(
+                textposition="inside",
+                textinfo="percent+label" if mostrar_valores else "percent",
+                customdata=agg["valor"].map(_moeda_grafico),
+                hovertemplate=(
+                    "%{label}<br>%{customdata}<br>%{percent}<extra></extra>"
+                    if mostrar_valores else
+                    "%{label}<br>%{percent}<extra></extra>"
+                ),
+            )
+            _estilo_grafico(fig)
             st.plotly_chart(fig, use_container_width=True, key="rel_pie_cat")
-        with col2:
-            st.subheader("Renda vs Despesas por mês")
+    with col2:
+        st.subheader("Renda vs Despesas por mês")
 
-            # Despesas por mês
-            df_f2 = df_f.copy()
-            df_f2["mes"] = df_f2.apply(mes_ref_de, axis=1)
-            agrup_desp = (df_f2[df_f2["tipo"] == "despesa"]
-                        .groupby("mes")["valor"].sum()
-                        .reset_index()
-                        .rename(columns={"valor": "Despesas"}))
+        # Despesas por mês
+        df_f2 = df_f.copy()
+        df_f2["mes"] = df_f2.apply(mes_ref_de, axis=1)
+        agrup_desp = (df_f2[df_f2["tipo"] == "despesa"]
+                      .groupby("mes")["valor"].sum()
+                      .reset_index()
+                      .rename(columns={"valor": "Despesas"}))
 
-            # Renda por mês (das rendas cadastradas)
-            meses_graf = sorted(df_f2["mes"].dropna().unique())
-            rendas_rows = []
-            for m in meses_graf:
-                rendas_rows.append({
-                    "mes": m,
-                    "Renda": get_renda(dados, m, p1) + get_renda(dados, m, p2)
-                })
-            agrup_renda = pd.DataFrame(rendas_rows)
+        # Renda por mês (das rendas cadastradas)
+        meses_graf = sorted(df_f2["mes"].dropna().unique())
+        if not meses_graf:
+            meses_graf = [mes_global]
+        rendas_rows = []
+        for m in meses_graf:
+            rendas_rows.append({
+                "mes": m,
+                "Renda": get_renda(dados, m, p1) + get_renda(dados, m, p2)
+            })
+        agrup_renda = pd.DataFrame(rendas_rows)
 
-            # Junta os dois
-            agrup = pd.merge(agrup_desp, agrup_renda, on="mes", how="outer").fillna(0)
-            agrup = agrup.melt(id_vars="mes", value_vars=["Renda", "Despesas"],
-                            var_name="Tipo", value_name="valor")
+        # Junta os dois
+        agrup = pd.merge(agrup_desp, agrup_renda, on="mes", how="outer").fillna(0)
+        agrup = agrup.melt(id_vars="mes", value_vars=["Renda", "Despesas"],
+                           var_name="Tipo", value_name="valor")
 
-            if not agrup.empty:
-                fig = px.bar(agrup, x="mes", y="valor", color="Tipo", barmode="group",
-                            labels={"mes": "Mês", "valor": "R$", "Tipo": "Tipo"},
-                            color_discrete_map={"Despesas": "#f87171", "Renda": "#10b981"})
-                st.plotly_chart(fig, use_container_width=True, key="rel_bar_renda_desp")
+        if not agrup.empty:
+            fig = px.bar(agrup, x="mes", y="valor", color="Tipo", barmode="group",
+                         labels={"mes": "Mês", "valor": "R$", "Tipo": "Tipo"},
+                         color_discrete_map={"Despesas": "#f87171", "Renda": "#10b981"})
+            for trace in fig.data:
+                valores = [float(v) for v in trace.y]
+                trace.customdata = [_moeda_grafico(v) for v in valores]
+                trace.hovertemplate = (
+                    "%{x}<br>%{customdata}<extra>%{fullData.name}</extra>"
+                    if mostrar_valores else
+                    "%{x}<extra>%{fullData.name}</extra>"
+                )
+            fig.update_layout(legend_title_text="")
+            fig.update_xaxes(categoryorder="array", categoryarray=sorted(agrup["mes"].unique()))
+            _estilo_grafico(fig)
+            st.plotly_chart(fig, use_container_width=True, key="rel_bar_renda_desp")
 
     st.divider()
     st.subheader("Evolução de gastos vs meta mensal (Últimos 12 meses + Próximo mês)")
@@ -590,21 +686,51 @@ def render_relatorios():
     ]
 
     # 4. Renderiza o gráfico destacando o próximo mês
-    # Dica visual: a barra do próximo mês pode ter uma cor levemente diferente ou borda tracejada
     mes_proximo_str = somar_meses(hoje, 1).strftime("%Y-%m")
-    cores_barras = [
-        "#a78bfa" if m == mes_proximo_str else "#f87171" 
-        for m in agg_mes["mes"]
-    ]
 
     fig = go.Figure()
+    realizados = agg_mes["mes"] != mes_proximo_str
     fig.add_trace(go.Bar(
-        x=agg_mes["mes"],
-        y=agg_mes["valor"],
-        name="Gasto / Projetado",
-        text=agg_mes["valor"].apply(lambda v: f"R$ {v:,.2f}" if v > 0 else ""),
+        x=agg_mes.loc[realizados, "mes"],
+        y=agg_mes.loc[realizados, "valor"],
+        name="Gasto realizado",
+        marker_color="#f87171",
+        text=(
+            agg_mes.loc[realizados, "valor"].map(_moeda_grafico)
+            if mostrar_valores else None
+        ),
         textposition="outside",
-        marker_color=cores_barras,
+        customdata=[
+            _moeda_grafico(float(v))
+            for v in agg_mes.loc[realizados, "valor"]
+        ],
+        hovertemplate=(
+            "%{x}<br>%{customdata}<extra>Gasto realizado</extra>"
+            if mostrar_valores else
+            "%{x}<extra>Gasto realizado</extra>"
+        ),
+    ))
+    projetado = agg_mes["mes"] == mes_proximo_str
+    fig.add_trace(go.Bar(
+        x=agg_mes.loc[projetado, "mes"],
+        y=agg_mes.loc[projetado, "valor"],
+        name="Mês projetado",
+        marker_color="#a78bfa",
+        marker_line=dict(color="#7c3aed", width=2),
+        text=(
+            agg_mes.loc[projetado, "valor"].map(_moeda_grafico)
+            if mostrar_valores else None
+        ),
+        textposition="outside",
+        customdata=[
+            _moeda_grafico(float(v))
+            for v in agg_mes.loc[projetado, "valor"]
+        ],
+        hovertemplate=(
+            "%{x}<br>%{customdata}<extra>Mês projetado</extra>"
+            if mostrar_valores else
+            "%{x}<extra>Mês projetado</extra>"
+        ),
     ))
     fig.add_trace(go.Scatter(
         x=agg_mes["mes"],
@@ -612,11 +738,21 @@ def render_relatorios():
         name="Meta mensal",
         mode="lines+markers",
         line=dict(color="#10b981", width=3, dash="dot"),
+        marker=dict(color="#10b981", size=7),
+        customdata=agg_mes["meta_mensal"].map(_moeda_grafico),
+        hovertemplate=(
+            "%{x}<br>%{customdata}<extra>Meta mensal</extra>"
+            if mostrar_valores else
+            "%{x}<extra>Meta mensal</extra>"
+        ),
     ))
     fig.update_layout(
         xaxis_title="Mês (Últimos 12m + Projetado)",
         yaxis_title="R$",
         hovermode="x unified",
-        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=40, b=30, l=20, r=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     )
     st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
