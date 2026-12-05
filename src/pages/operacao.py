@@ -1,3 +1,4 @@
+from copy import deepcopy
 import uuid
 from datetime import date, datetime
 from html import escape as html_escape
@@ -25,6 +26,21 @@ def _mes_preset_para_data(mes):
 
 def _lancamento_recorrente(lancamento):
     return pd.notna(lancamento.get("recorrencia_id"))
+
+
+def _persistir_operacao_renda(dados, operacao, mensagem, apos_salvar=None):
+    snapshot = deepcopy(dados.get("rendas", {}))
+    operacao()
+    if not salvar_dados(dados):
+        rendas = dados.setdefault("rendas", {})
+        rendas.clear()
+        rendas.update(snapshot)
+        return False
+
+    st.success(mensagem)
+    if apos_salvar:
+        apos_salvar()
+    st.rerun()
 
 
 def _aplicar_preset_novo(
@@ -857,58 +873,176 @@ def render_renda():
                   "Cadastre a renda de cada pessoa por mês. Usada para calcular economia líquida.")
 
     mes_global = st.session_state.mes_referencia_global
-    meses_renda = sorted(set(
-        list(dados["rendas"].keys()) +
-        [date.today().strftime("%Y-%m"), mes_global]
-    ), reverse=True)
+    rendas = dados.setdefault("rendas", {})
+
+    mes_limpar_campos = st.session_state.pop(
+        "renda_mes_campos_para_limpar", None
+    )
+    if isinstance(mes_limpar_campos, str):
+        st.session_state.pop(f"renda_p1_{mes_limpar_campos}", None)
+        st.session_state.pop(f"renda_p2_{mes_limpar_campos}", None)
+        st.session_state.pop(
+            f"confirmar_exclusao_renda_{mes_limpar_campos}", None
+        )
+
+    meses_renda = sorted(
+        set(rendas) | {date.today().strftime("%Y-%m"), mes_global},
+        reverse=True,
+    )
+    mes_pendente = st.session_state.pop("renda_mes_pendente", None)
+    if isinstance(mes_pendente, str) and mes_pendente in meses_renda:
+        st.session_state["mes_renda"] = mes_pendente
+    if st.session_state.get("mes_renda") not in meses_renda:
+        st.session_state["mes_renda"] = (
+            mes_global if mes_global in meses_renda else meses_renda[0]
+        )
+    ignorar_selecao_tabela = st.session_state.pop(
+        "renda_ignorar_selecao_tabela", False
+    )
 
     col1, col2 = st.columns([2, 1])
     with col1:
         mes_renda = st.selectbox(
             "Mês de referência", options=meses_renda,
             index=meses_renda.index(mes_global) if mes_global in meses_renda else 0,
-            format_func=lambda m: f"{m[5:]}/{m[:4]}", key="mes_renda")
+            format_func=lambda m: f"{m[5:]}/{m[:4]}", key="mes_renda"
+        )
     with col2:
         novo_mes = st.text_input("Adicionar novo mês (YYYY-MM)", placeholder="2026-11",
                                  key="novo_mes_renda")
 
-    if novo_mes and len(novo_mes) == 7 and novo_mes[4] == "-":
-        if novo_mes not in dados["rendas"]:
-            dados["rendas"][novo_mes] = {p1: 0.0, p2: 0.0}
-            if salvar_dados(dados):
-                st.success(f"Mês {novo_mes} adicionado.")
-                st.rerun()
+    if novo_mes:
+        try:
+            data_novo_mes = datetime.strptime(novo_mes, "%Y-%m")
+            if data_novo_mes.strftime("%Y-%m") != novo_mes:
+                raise ValueError
+        except ValueError:
+            st.warning("Use um mês válido no formato YYYY-MM.")
+        else:
+            if novo_mes not in rendas:
+                def adicionar_mes():
+                    rendas[novo_mes] = {p1: 0.0, p2: 0.0}
+
+                _persistir_operacao_renda(
+                    dados,
+                    adicionar_mes,
+                    f"Mês {novo_mes} adicionado.",
+                    apos_salvar=lambda: st.session_state.update(
+                        {
+                            "renda_mes_pendente": novo_mes,
+                            "renda_ignorar_selecao_tabela": True,
+                        }
+                    ),
+                )
 
     st.divider()
 
-    if mes_renda not in dados["rendas"]:
-        dados["rendas"][mes_renda] = {p1: 0.0, p2: 0.0}
+    renda_mes = rendas.get(mes_renda, {})
+    st.caption(
+        "Edite os valores e salve por cima do registro do mês. Informe 0 para "
+        "zerar a renda de uma pessoa."
+    )
 
     col_p1, col_p2 = st.columns(2)
     with col_p1:
         val_p1 = st.number_input(f"Renda {p1} em {mes_renda} (R$)",
                                 min_value=0.0, step=50.0, format="%.2f",
-                                value=float(dados["rendas"][mes_renda].get(p1, 0.0)),
+                                value=float(renda_mes.get(p1, 0.0)),
                                 key=f"renda_p1_{mes_renda}")
     with col_p2:
         val_p2 = st.number_input(f"Renda {p2} em {mes_renda} (R$)",
                                 min_value=0.0, step=50.0, format="%.2f",
-                                value=float(dados["rendas"][mes_renda].get(p2, 0.0)),
+                                value=float(renda_mes.get(p2, 0.0)),
                                 key=f"renda_p2_{mes_renda}")
 
     if st.button("💾 Salvar renda", type="primary", key="btn_salvar_renda"):
-        dados["rendas"][mes_renda] = {p1: val_p1, p2: val_p2}
-        if salvar_dados(dados):
-            st.success(f"Renda de {mes_renda} salva.")
-            st.rerun()
+        def salvar_renda():
+            rendas[mes_renda] = {p1: val_p1, p2: val_p2}
+
+        _persistir_operacao_renda(
+            dados,
+            salvar_renda,
+            f"Renda de {mes_renda} salva.",
+        )
 
     st.divider()
     st.write("**Histórico de rendas cadastradas:**")
-    if dados["rendas"]:
-        rendas_df = pd.DataFrame([
-            {"Mês": k, p1: fmt_moeda(v.get(p1, 0)),
-             p2: fmt_moeda(v.get(p2, 0)),
-             "Total": fmt_moeda(v.get(p1, 0) + v.get(p2, 0))}
-            for k, v in sorted(dados["rendas"].items(), reverse=True)
-        ])
-        st.dataframe(rendas_df, use_container_width=True, hide_index=True)
+    if rendas:
+        rendas_df = pd.DataFrame(
+            [
+                {
+                    "Mês": k,
+                    p1: fmt_moeda(v.get(p1, 0)),
+                    p2: fmt_moeda(v.get(p2, 0)),
+                    "Total": fmt_moeda(v.get(p1, 0) + v.get(p2, 0)),
+                }
+                for k, v in sorted(rendas.items(), reverse=True)
+            ]
+        )
+        selecao = st.dataframe(
+            rendas_df,
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key="rendas_historico_tabela",
+        )
+        linhas_selecionadas = selecao.selection.rows
+        if linhas_selecionadas:
+            mes_selecionado = rendas_df.iloc[linhas_selecionadas[0]]["Mês"]
+            mes_selecionado_anterior = st.session_state.get(
+                "renda_tabela_mes_aplicado"
+            )
+            st.session_state["renda_tabela_mes_aplicado"] = mes_selecionado
+            if (
+                not ignorar_selecao_tabela
+                and mes_selecionado != mes_selecionado_anterior
+                and mes_selecionado != mes_renda
+            ):
+                st.session_state["renda_mes_pendente"] = mes_selecionado
+                st.rerun()
+        elif ignorar_selecao_tabela:
+            st.session_state["renda_tabela_mes_aplicado"] = None
+
+        with st.form(f"form_excluir_renda_{mes_renda}"):
+            confirmar_exclusao = st.checkbox(
+                f"Confirmo excluir as rendas de {mes_renda}",
+                key=f"confirmar_exclusao_renda_{mes_renda}",
+            )
+            excluir_mes = st.form_submit_button(
+                "🗑️ Excluir rendas deste mês",
+                disabled=mes_renda not in rendas,
+            )
+
+        if excluir_mes:
+            if not confirmar_exclusao:
+                st.warning("Marque a confirmação antes de excluir.")
+            else:
+                def excluir_renda():
+                    rendas.pop(mes_renda, None)
+
+                meses_apos_exclusao = sorted(
+                    set(rendas) | {date.today().strftime("%Y-%m"), mes_global},
+                    reverse=True,
+                )
+                mes_fallback = (
+                    mes_global
+                    if mes_global in meses_apos_exclusao
+                    else meses_apos_exclusao[0]
+                )
+
+                def preparar_tela_apos_exclusao():
+                    st.session_state["renda_mes_campos_para_limpar"] = mes_renda
+                    st.session_state["renda_mes_pendente"] = mes_fallback
+                    st.session_state[
+                        "renda_ignorar_selecao_tabela"
+                    ] = True
+
+                _persistir_operacao_renda(
+                    dados,
+                    excluir_renda,
+                    f"Rendas de {mes_renda} excluídas.",
+                    apos_salvar=preparar_tela_apos_exclusao,
+                )
+    else:
+        st.info("Nenhum registro de renda salvo ainda.")
