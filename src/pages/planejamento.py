@@ -672,6 +672,8 @@ def render_orcamentos():
                     ),
                     key="orc_historico_registro_exclusao",
                 )
+                if registro_selecionado not in opcoes_exclusao:
+                    registro_selecionado = opcoes_exclusao[0]
                 mes_exclusao, categoria_exclusao = registro_selecionado
                 chave_confirmacao = (
                     "orc_historico_confirmar_"

@@ -23,6 +23,10 @@ def _mes_preset_para_data(mes):
         return None
 
 
+def _lancamento_recorrente(lancamento):
+    return pd.notna(lancamento.get("recorrencia_id"))
+
+
 def _aplicar_preset_novo(
     preset, categorias, opcoes_pessoas, opcoes_pagadores, mes_global, force=False
 ):
@@ -86,6 +90,10 @@ def render_novo():
     categorias = dados.get("categorias", []) or ["Outros"]
     cabecalho_aba("➕", "Novo Lançamento",
                   "Registre despesas e receitas. Compras no crédito podem ser parceladas.")
+    st.caption(
+        "Para assinaturas e cobranças mensais, use a página "
+        "**Assinaturas & Recorrências**."
+    )
 
     preset = dados.get("preset_lancamento", {})
     preset_ativo = isinstance(preset, dict) and preset.get("ativo") is True
@@ -550,11 +558,28 @@ def render_lista():
         badges = [badge(row["classificacao"][:10], cor_badge)]
         if antecipado:
             badges.insert(0, badge("✅ Antec.", "azul"))
+        recorrente = _lancamento_recorrente(row)
+        if recorrente:
+            badges.insert(0, badge("🔁 Recorrente", "azul"))
         cols[7].markdown(" ".join(badges), unsafe_allow_html=True)
-        if cols[8].button("✏️", key=f"ed_{row['id']}", width="stretch"):
+        if cols[8].button(
+            "✏️",
+            key=f"ed_{row['id']}",
+            width="stretch",
+            disabled=recorrente,
+            help="Gerencie a cobrança na página Assinaturas & Recorrências."
+            if recorrente else None,
+        ):
             st.session_state["edit_id"] = row["id"]
             st.rerun()
-        if cols[9].button("🗑️", key=f"dl_{row['id']}", width="stretch"):
+        if cols[9].button(
+            "🗑️",
+            key=f"dl_{row['id']}",
+            width="stretch",
+            disabled=recorrente,
+            help="Gerencie a cobrança na página Assinaturas & Recorrências."
+            if recorrente else None,
+        ):
             dados["lancamentos"] = [l for l in dados["lancamentos"] if l["id"] != row["id"]]
             if salvar_dados(dados):
                 st.success("Removido!")
@@ -639,6 +664,21 @@ def render_lista():
                         if salvar_dados(dados):
                             st.success("Parcela removida.")
                             st.rerun()
+
+    if "edit_id" in st.session_state:
+        lancamento_em_edicao = next(
+            (
+                lancamento for lancamento in dados["lancamentos"]
+                if lancamento["id"] == st.session_state["edit_id"]
+            ),
+            None,
+        )
+        if lancamento_em_edicao and lancamento_em_edicao.get("recorrencia_id"):
+            st.info(
+                "Esta cobrança é gerenciada na página "
+                "**Assinaturas & Recorrências**."
+            )
+            st.session_state.pop("edit_id", None)
 
     if "edit_id" in st.session_state:
         edit_id = st.session_state["edit_id"]
