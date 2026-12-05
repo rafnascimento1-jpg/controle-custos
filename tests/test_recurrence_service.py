@@ -5,6 +5,8 @@ from src.recurrence_service import (
     ajustar_valor_recorrencia,
     cancelar_recorrencia,
     criar_recorrencia,
+    editar_recorrencia,
+    excluir_recorrencia,
     pausar_recorrencia,
     retomar_recorrencia,
     sincronizar_recorrencias,
@@ -28,6 +30,23 @@ class RecurrenceServiceTests(unittest.TestCase):
             pessoa="Ana",
             pagador="Ana",
             classificacao="Essencial",
+        )
+
+    def _edit(self, recorrencia, **changes):
+        valores = {
+            "descricao": recorrencia["descricao"],
+            "valor_mensal": recorrencia["valor_mensal"],
+            "mes_inicio": recorrencia["mes_inicio"],
+            "quantidade_meses": recorrencia["quantidade_meses"],
+            "forma_pagamento": recorrencia["forma_pagamento"],
+            "categoria": recorrencia["categoria"],
+            "pessoa": recorrencia["pessoa"],
+            "pagador": recorrencia["pagador"],
+            "classificacao": recorrencia["classificacao"],
+        }
+        valores.update(changes)
+        return editar_recorrencia(
+            self.data, recorrencia["id"], **valores
         )
 
     def test_generates_exact_monthly_amount_and_is_idempotent(self):
@@ -127,6 +146,119 @@ class RecurrenceServiceTests(unittest.TestCase):
             self._create(start="2026-02")
         with self.assertRaises(ValueError):
             self._create(start="2026-13")
+
+    def test_edit_updates_future_occurrences_and_preserves_history(self):
+        mes_atual = date.today().replace(day=1)
+        mes_anterior = somar_meses(mes_atual, -1).strftime("%Y-%m")
+        mes_futuro = somar_meses(mes_atual, 2).strftime("%Y-%m")
+        recorrencia = self._create(
+            quantity=4, start=mes_anterior, amount=14.99
+        )
+        sincronizar_recorrencias(self.data, mes_futuro)
+
+        self._edit(
+            recorrencia,
+            descricao="Streaming Premium",
+            valor_mensal=19.99,
+            categoria="Assinaturas Premium",
+            pessoa="Bruna",
+            pagador="Bruna",
+            classificacao="Não Essencial",
+        )
+        self.assertTrue(sincronizar_recorrencias(self.data, mes_futuro))
+
+        lancamentos = {
+            item["mes_referencia"]: item
+            for item in self.data["lancamentos"]
+        }
+        historico = lancamentos[mes_anterior]
+        self.assertEqual(historico["descricao"], "Streaming")
+        self.assertEqual(historico["valor"], 14.99)
+        for mes in (
+            mes_atual.strftime("%Y-%m"),
+            somar_meses(mes_atual, 1).strftime("%Y-%m"),
+            mes_futuro,
+        ):
+            futuro = lancamentos[mes]
+            self.assertEqual(futuro["descricao"], "Streaming Premium")
+            self.assertEqual(futuro["valor"], 19.99)
+            self.assertEqual(futuro["categoria"], "Assinaturas Premium")
+            self.assertEqual(futuro["pessoa"], "Bruna")
+            self.assertEqual(futuro["pagador"], "Bruna")
+            self.assertEqual(futuro["classificacao"], "Não Essencial")
+
+    def test_edit_rejects_overlapping_identical_recurrence(self):
+        atual = date.today().replace(day=1)
+        inicio = somar_meses(atual, 2).strftime("%Y-%m")
+        primeira = self._create(quantity=6, start=inicio)
+        segunda = criar_recorrencia(
+            self.data,
+            descricao="Outra assinatura",
+            valor_mensal=14.99,
+            mes_inicio=inicio,
+            quantidade_meses=6,
+            forma_pagamento="Crédito",
+            categoria="Assinaturas",
+            pessoa="Ana",
+            pagador="Ana",
+            classificacao="Essencial",
+        )
+
+        with self.assertRaisesRegex(ValueError, "Já existe"):
+            self._edit(
+                segunda,
+                descricao=primeira["descricao"],
+            )
+        with self.assertRaisesRegex(ValueError, "maior que zero"):
+            self._edit(primeira, valor_mensal=0)
+
+    def test_delete_removes_future_occurrences_and_detaches_history(self):
+        mes_atual = date.today().replace(day=1)
+        mes_anterior = somar_meses(mes_atual, -1).strftime("%Y-%m")
+        mes_futuro = somar_meses(mes_atual, 2).strftime("%Y-%m")
+        recorrencia = self._create(
+            quantity=4, start=mes_anterior, amount=14.99
+        )
+        sincronizar_recorrencias(self.data, mes_futuro)
+
+        excluir_recorrencia(self.data, recorrencia["id"])
+
+        self.assertEqual(self.data["recorrencias"], [])
+        self.assertEqual(len(self.data["lancamentos"]), 1)
+        historico = self.data["lancamentos"][0]
+        self.assertEqual(historico["mes_referencia"], mes_anterior)
+        self.assertNotIn("recorrencia_id", historico)
+        self.assertNotIn("eh_recorrencia", historico)
+
+    def test_delete_options_can_keep_or_remove_all_linked_occurrences(self):
+        mes_atual = date.today().replace(day=1)
+        mes_anterior = somar_meses(mes_atual, -1).strftime("%Y-%m")
+        mes_futuro = somar_meses(mes_atual, 1).strftime("%Y-%m")
+        manter = self._create(
+            quantity=3, start=mes_anterior, amount=14.99
+        )
+        sincronizar_recorrencias(self.data, mes_futuro)
+        excluir_recorrencia(
+            self.data,
+            manter["id"],
+            remover_lancamentos_futuros=False,
+        )
+        self.assertEqual(len(self.data["lancamentos"]), 3)
+        self.assertTrue(
+            all("recorrencia_id" not in item for item in self.data["lancamentos"])
+        )
+
+        self.data = {"lancamentos": [], "recorrencias": []}
+        remover = self._create(
+            quantity=3, start=mes_anterior, amount=24.99
+        )
+        sincronizar_recorrencias(self.data, mes_futuro)
+        excluir_recorrencia(
+            self.data,
+            remover["id"],
+            remover_lancamentos_passados=True,
+        )
+        self.assertEqual(self.data["lancamentos"], [])
 
     def test_existing_matching_launch_is_not_duplicated(self):
         self.data["lancamentos"].append(

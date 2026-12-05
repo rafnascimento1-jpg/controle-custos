@@ -29,12 +29,93 @@ def _valor_positivo(valor: Any) -> float:
     return round(resultado, 2)
 
 
+def _texto_obrigatorio(valor: Any, campo: str) -> str:
+    if not isinstance(valor, str) or not valor.strip():
+        raise ValueError(f"Informe {campo}.")
+    return valor.strip()
+
+
+def _validar_quantidade_meses(quantidade_meses: Any) -> None:
+    if (
+        quantidade_meses is not None
+        and (
+            isinstance(quantidade_meses, bool)
+            or not isinstance(quantidade_meses, int)
+            or quantidade_meses < 1
+        )
+    ):
+        raise ValueError("A duração deve ser de pelo menos um mês.")
+
+
 def _obter_recorrencia(dados: dict[str, Any], recorrencia_id: str) -> dict[str, Any]:
     recorrencias = dados.get("recorrencias", [])
     for recorrencia in recorrencias:
         if recorrencia.get("id") == recorrencia_id:
             return recorrencia
     raise ValueError("A recorrência selecionada não foi encontrada.")
+
+
+def _identidade_recorrencia(recorrencia: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (
+        str(recorrencia.get("descricao", "")).strip().casefold(),
+        recorrencia.get("categoria"),
+        recorrencia.get("pessoa"),
+        recorrencia.get("forma_pagamento"),
+        round(_valor_positivo(recorrencia.get("valor_mensal")) * 100),
+    )
+
+
+def _fim_exclusivo_recorrencia(
+    recorrencia: Mapping[str, Any],
+) -> str | None:
+    quantidade_meses = recorrencia.get("quantidade_meses")
+    _validar_quantidade_meses(quantidade_meses)
+    fim = None
+    if quantidade_meses is not None:
+        fim = somar_meses(
+            _mes_data(recorrencia.get("mes_inicio")), quantidade_meses
+        ).strftime("%Y-%m")
+
+    cancelada_em = recorrencia.get("cancelada_em")
+    if cancelada_em:
+        _mes_data(cancelada_em)
+        if fim is None or cancelada_em < fim:
+            fim = cancelada_em
+    return fim
+
+
+def _validar_sobreposicao_recorrencia(
+    recorrencias: list[dict[str, Any]],
+    candidata: Mapping[str, Any],
+    *,
+    ignorar_id: str | None = None,
+) -> None:
+    identidade = _identidade_recorrencia(candidata)
+    inicio_novo = candidata["mes_inicio"]
+    fim_novo = _fim_exclusivo_recorrencia(candidata)
+
+    for existente in recorrencias:
+        if existente.get("id") == ignorar_id:
+            continue
+        if _identidade_recorrencia(existente) != identidade:
+            continue
+
+        inicio_existente = _mes_data(existente.get("mes_inicio")).strftime(
+            "%Y-%m"
+        )
+        fim_existente = _fim_exclusivo_recorrencia(existente)
+        intervalo_existente_nao_vazio = (
+            fim_existente is None or inicio_existente < fim_existente
+        )
+        intervalos_sobrepostos = (
+            intervalo_existente_nao_vazio
+            and (fim_existente is None or inicio_novo < fim_existente)
+            and (fim_novo is None or inicio_existente < fim_novo)
+        )
+        if intervalos_sobrepostos:
+            raise ValueError(
+                "Já existe uma cobrança recorrente igual em um ou mais meses."
+            )
 
 
 def obter_valor_mensal(recorrencia: Mapping[str, Any], mes_ref: str) -> float:
@@ -73,66 +154,19 @@ def criar_recorrencia(
 ) -> dict[str, Any]:
     _mes_data(mes_inicio)
     valor = _valor_positivo(valor_mensal)
-    if (
-        quantidade_meses is not None
-        and (
-            isinstance(quantidade_meses, bool)
-            or not isinstance(quantidade_meses, int)
-            or quantidade_meses < 1
-        )
-    ):
-        raise ValueError("A duração deve ser de pelo menos um mês.")
-
-    descricao = descricao.strip()
-    if not descricao:
-        raise ValueError("Informe a descrição da cobrança recorrente.")
-    if not categoria or not pessoa or not forma_pagamento:
-        raise ValueError("Informe forma de pagamento, categoria e membro.")
+    _validar_quantidade_meses(quantidade_meses)
+    descricao = _texto_obrigatorio(
+        descricao, "a descrição da cobrança recorrente."
+    )
+    forma_pagamento = _texto_obrigatorio(
+        forma_pagamento, "a forma de pagamento."
+    )
+    categoria = _texto_obrigatorio(categoria, "a categoria.")
+    pessoa = _texto_obrigatorio(pessoa, "o membro.")
+    pagador = _texto_obrigatorio(pagador, "o pagador.")
+    classificacao = _texto_obrigatorio(classificacao, "a classificação.")
 
     recorrencias = dados.setdefault("recorrencias", [])
-    identidade = (
-        descricao.casefold(),
-        categoria,
-        pessoa,
-        forma_pagamento,
-        round(valor * 100),
-    )
-    for existente in recorrencias:
-        identidade_existente = (
-            str(existente.get("descricao", "")).strip().casefold(),
-            existente.get("categoria"),
-            existente.get("pessoa"),
-            existente.get("forma_pagamento"),
-            round(float(existente.get("valor_mensal", 0.0)) * 100),
-        )
-        if identidade_existente != identidade:
-            continue
-
-        inicio_existente = _mes_data(existente.get("mes_inicio")).strftime(
-            "%Y-%m"
-        )
-        fim_novo = (
-            somar_meses(_mes_data(mes_inicio), quantidade_meses).strftime("%Y-%m")
-            if quantidade_meses is not None else None
-        )
-        fim_existente = existente.get("cancelada_em")
-        quantidade_existente = existente.get("quantidade_meses")
-        if quantidade_existente is not None:
-            fim_por_duracao = somar_meses(
-                _mes_data(inicio_existente), quantidade_existente
-            ).strftime("%Y-%m")
-            if fim_existente is None or fim_por_duracao < fim_existente:
-                fim_existente = fim_por_duracao
-
-        intervalos_sobrepostos = (
-            (fim_existente is None or mes_inicio < fim_existente)
-            and (fim_novo is None or inicio_existente < fim_novo)
-        )
-        if intervalos_sobrepostos:
-            raise ValueError(
-                "Já existe uma cobrança recorrente igual em um ou mais meses."
-            )
-
     recorrencia = {
         "id": str(uuid.uuid4()),
         "descricao": descricao,
@@ -148,8 +182,144 @@ def criar_recorrencia(
         "cancelada_em": None,
         "alteracoes": [],
     }
+    _validar_sobreposicao_recorrencia(recorrencias, recorrencia)
     recorrencias.append(recorrencia)
     return recorrencia
+
+
+def editar_recorrencia(
+    dados: dict[str, Any],
+    recorrencia_id: str,
+    *,
+    descricao: str,
+    valor_mensal: float,
+    mes_inicio: str,
+    quantidade_meses: int | None,
+    forma_pagamento: str,
+    categoria: str,
+    pessoa: str,
+    pagador: str,
+    classificacao: str,
+) -> dict[str, Any]:
+    _mes_data(mes_inicio)
+    _validar_quantidade_meses(quantidade_meses)
+    atualizada = {
+        "descricao": _texto_obrigatorio(
+            descricao, "a descrição da cobrança recorrente."
+        ),
+        "valor_mensal": _valor_positivo(valor_mensal),
+        "mes_inicio": mes_inicio,
+        "quantidade_meses": quantidade_meses,
+        "forma_pagamento": _texto_obrigatorio(
+            forma_pagamento, "a forma de pagamento."
+        ),
+        "categoria": _texto_obrigatorio(categoria, "a categoria."),
+        "pessoa": _texto_obrigatorio(pessoa, "o membro."),
+        "pagador": _texto_obrigatorio(pagador, "o pagador."),
+        "classificacao": _texto_obrigatorio(
+            classificacao, "a classificação."
+        ),
+    }
+
+    recorrencia = _obter_recorrencia(dados, recorrencia_id)
+    candidata = {**recorrencia, **atualizada}
+    _validar_sobreposicao_recorrencia(
+        dados.get("recorrencias", []),
+        candidata,
+        ignorar_id=recorrencia_id,
+    )
+
+    mes_efetivo_valor = max(
+        date.today().replace(day=1),
+        _mes_data(atualizada["mes_inicio"]),
+    ).strftime("%Y-%m")
+    valor_aplicado = obter_valor_mensal(recorrencia, mes_efetivo_valor)
+    alteracoes = list(recorrencia.get("alteracoes", []))
+    valor_base_anterior = _valor_positivo(recorrencia.get("valor_mensal"))
+    if round(valor_base_anterior * 100) != round(
+        atualizada["valor_mensal"] * 100
+    ):
+        mes_inicio_anterior = _mes_data(recorrencia["mes_inicio"]).strftime(
+            "%Y-%m"
+        )
+        if (
+            mes_inicio_anterior < mes_efetivo_valor
+            and not any(
+                alteracao["mes_inicio"] <= mes_inicio_anterior
+                for alteracao in alteracoes
+            )
+        ):
+            alteracoes.append(
+                {
+                    "mes_inicio": mes_inicio_anterior,
+                    "valor_mensal": valor_base_anterior,
+                }
+            )
+
+        if round(valor_aplicado * 100) != round(
+            atualizada["valor_mensal"] * 100
+        ):
+            alteracoes = [
+                alteracao for alteracao in alteracoes
+                if alteracao["mes_inicio"] < mes_efetivo_valor
+            ]
+            alteracoes.append(
+                {
+                    "mes_inicio": mes_efetivo_valor,
+                    "valor_mensal": atualizada["valor_mensal"],
+                }
+            )
+        atualizada["alteracoes"] = sorted(
+            alteracoes, key=lambda alteracao: alteracao["mes_inicio"]
+        )
+
+    recorrencia.update(atualizada)
+    return recorrencia
+
+
+def excluir_recorrencia(
+    dados: dict[str, Any],
+    recorrencia_id: str,
+    remover_lancamentos_futuros: bool = True,
+    remover_lancamentos_passados: bool = False,
+) -> None:
+    if not isinstance(remover_lancamentos_futuros, bool) or not isinstance(
+        remover_lancamentos_passados, bool
+    ):
+        raise ValueError("As opções de remoção dos lançamentos são inválidas.")
+
+    recorrencia = _obter_recorrencia(dados, recorrencia_id)
+    mes_atual = date.today().strftime("%Y-%m")
+    dados["recorrencias"].remove(recorrencia)
+
+    lancamentos_restantes = []
+    for lancamento in dados.get("lancamentos", []):
+        if lancamento.get("recorrencia_id") != recorrencia_id:
+            lancamentos_restantes.append(lancamento)
+            continue
+
+        mes_lancamento = _mes_lancamento(lancamento)
+        try:
+            _mes_data(mes_lancamento)
+        except ValueError:
+            mes_lancamento = ""
+
+        remover = (
+            mes_lancamento >= mes_atual
+            and remover_lancamentos_futuros
+        ) or (
+            bool(mes_lancamento)
+            and mes_lancamento < mes_atual
+            and remover_lancamentos_passados
+        )
+        if remover:
+            continue
+
+        lancamento.pop("recorrencia_id", None)
+        lancamento.pop("eh_recorrencia", None)
+        lancamentos_restantes.append(lancamento)
+
+    dados["lancamentos"] = lancamentos_restantes
 
 
 def pausar_recorrencia(
@@ -395,7 +565,20 @@ def sincronizar_recorrencias(
 
         esperado = ocorrencias_esperadas.get(chave)
         if esperado and mes_ref >= mes_atual:
-            valor_esperado = esperado[1]
+            recorrencia_esperada, valor_esperado = esperado
+            campos_esperados = {
+                "descricao": recorrencia_esperada["descricao"],
+                "categoria": recorrencia_esperada["categoria"],
+                "forma_pagamento": recorrencia_esperada["forma_pagamento"],
+                "pessoa": recorrencia_esperada["pessoa"],
+                "pagador": recorrencia_esperada["pagador"],
+                "classificacao": recorrencia_esperada["classificacao"],
+                "eh_recorrencia": True,
+            }
+            for campo, valor_campo in campos_esperados.items():
+                if lancamento.get(campo) != valor_campo:
+                    lancamento[campo] = valor_campo
+                    alterado = True
             if round(float(lancamento.get("valor", 0.0)) * 100) != round(
                 valor_esperado * 100
             ):

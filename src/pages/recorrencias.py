@@ -11,6 +11,8 @@ from src.recurrence_service import (
     ajustar_valor_recorrencia,
     cancelar_recorrencia,
     criar_recorrencia,
+    editar_recorrencia,
+    excluir_recorrencia,
     obter_valor_mensal,
     pausar_recorrencia,
     retomar_recorrencia,
@@ -78,6 +80,14 @@ def _status_recorrencia(recorrencia, mes_ref):
 def _mes_acao_padrao(mes_global):
     mes_seguinte = somar_meses(date.today().replace(day=1), 1)
     return max(_data_mes(mes_global), mes_seguinte)
+
+
+def _opcoes_com_atual(opcoes, atual, fallback):
+    valores = [atual] if isinstance(atual, str) and atual else []
+    valores.extend(opcoes)
+    if not valores:
+        valores.append(fallback)
+    return list(dict.fromkeys(valores))
 
 
 def render_recorrencias():
@@ -210,6 +220,13 @@ def render_recorrencias():
         with st.expander(
             f"{descricao} · {fmt_moeda(valor_atual)} / mês · {status}"
         ):
+            mes_valor_edicao = max(
+                date.today().replace(day=1),
+                _data_mes(recorrencia["mes_inicio"]),
+            ).strftime("%Y-%m")
+            valor_edicao_atual = obter_valor_mensal(
+                recorrencia, mes_valor_edicao
+            )
             quantidade = recorrencia.get("quantidade_meses")
             duracao = (
                 "contínua"
@@ -222,6 +239,136 @@ def render_recorrencias():
                 f"{recorrencia.get('forma_pagamento', '—')} · "
                 f"Início: {recorrencia.get('mes_inicio', '—')} · {duracao}"
             )
+
+            with st.form(f"form_editar_recorrencia_{recorrencia['id']}"):
+                st.markdown("**✏️ Editar recorrência**")
+                descricao_edicao = st.text_input(
+                    "Descrição",
+                    value=recorrencia.get("descricao", ""),
+                    key=f"recorrencia_editar_descricao_{recorrencia['id']}",
+                )
+                col_valor_edicao, col_inicio_edicao = st.columns(2)
+                valor_edicao = col_valor_edicao.number_input(
+                    "Valor mensal (R$)",
+                    min_value=0.01,
+                    value=float(valor_edicao_atual),
+                    step=0.01,
+                    format="%.2f",
+                    key=f"recorrencia_editar_valor_{recorrencia['id']}",
+                )
+                mes_inicio_edicao = col_inicio_edicao.text_input(
+                    "Mês inicial (YYYY-MM)",
+                    value=recorrencia.get("mes_inicio", mes_global),
+                    key=f"recorrencia_editar_inicio_{recorrencia['id']}",
+                )
+
+                col_duracao_edicao, col_continua_edicao = st.columns([2, 1])
+                quantidade_atual = recorrencia.get("quantidade_meses")
+                quantidade_valida = (
+                    quantidade_atual
+                    if isinstance(quantidade_atual, int)
+                    and not isinstance(quantidade_atual, bool)
+                    and quantidade_atual >= 1
+                    else 12
+                )
+                quantidade_edicao = col_duracao_edicao.number_input(
+                    "Quantidade de meses",
+                    min_value=1,
+                    max_value=max(360, quantidade_valida),
+                    value=quantidade_valida,
+                    step=1,
+                    key=f"recorrencia_editar_quantidade_{recorrencia['id']}",
+                )
+                continua_edicao = col_continua_edicao.checkbox(
+                    "Assinatura contínua",
+                    value=quantidade_atual is None,
+                    key=f"recorrencia_editar_continua_{recorrencia['id']}",
+                )
+
+                forma_atual = recorrencia.get("forma_pagamento")
+                formas_edicao = _opcoes_com_atual(
+                    FORMAS_PAGAMENTO, forma_atual, "Crédito"
+                )
+                categoria_atual = recorrencia.get("categoria")
+                categorias_edicao = _opcoes_com_atual(
+                    categorias, categoria_atual, "Outros"
+                )
+                col_forma_edicao, col_categoria_edicao = st.columns(2)
+                forma_edicao = col_forma_edicao.selectbox(
+                    "Cartão / forma de pagamento",
+                    formas_edicao,
+                    index=formas_edicao.index(forma_atual)
+                    if forma_atual in formas_edicao else 0,
+                    key=f"recorrencia_editar_forma_{recorrencia['id']}",
+                )
+                categoria_edicao = col_categoria_edicao.selectbox(
+                    "Categoria",
+                    categorias_edicao,
+                    index=categorias_edicao.index(categoria_atual)
+                    if categoria_atual in categorias_edicao else 0,
+                    key=f"recorrencia_editar_categoria_{recorrencia['id']}",
+                )
+
+                pessoa_atual = recorrencia.get("pessoa")
+                pessoas_edicao = _opcoes_com_atual(
+                    opcoes_pessoas, pessoa_atual, p1
+                )
+                pagador_atual = recorrencia.get("pagador", pessoa_atual)
+                pagadores_edicao = _opcoes_com_atual(
+                    opcoes_pagadores, pagador_atual, p1
+                )
+                col_pessoa_edicao, col_pagador_edicao = st.columns(2)
+                pessoa_edicao = col_pessoa_edicao.selectbox(
+                    "Membro / pessoa",
+                    pessoas_edicao,
+                    index=pessoas_edicao.index(pessoa_atual)
+                    if pessoa_atual in pessoas_edicao else 0,
+                    key=f"recorrencia_editar_pessoa_{recorrencia['id']}",
+                )
+                pagador_edicao = col_pagador_edicao.selectbox(
+                    "Pagador",
+                    pagadores_edicao,
+                    index=pagadores_edicao.index(pagador_atual)
+                    if pagador_atual in pagadores_edicao else 0,
+                    key=f"recorrencia_editar_pagador_{recorrencia['id']}",
+                )
+
+                classificacao_atual = recorrencia.get("classificacao")
+                classificacoes_edicao = _opcoes_com_atual(
+                    CLASSIFICACOES, classificacao_atual, "Essencial"
+                )
+                classificacao_edicao = st.selectbox(
+                    "Classificação",
+                    classificacoes_edicao,
+                    index=classificacoes_edicao.index(classificacao_atual)
+                    if classificacao_atual in classificacoes_edicao else 0,
+                    key=f"recorrencia_editar_classificacao_{recorrencia['id']}",
+                )
+                salvar_edicao = st.form_submit_button(
+                    "💾 Salvar alterações", type="primary"
+                )
+
+            if salvar_edicao:
+                _salvar_operacao(
+                    dados,
+                    mes_global,
+                    lambda: editar_recorrencia(
+                        dados,
+                        recorrencia["id"],
+                        descricao=descricao_edicao,
+                        valor_mensal=valor_edicao,
+                        mes_inicio=mes_inicio_edicao.strip(),
+                        quantidade_meses=(
+                            None if continua_edicao else int(quantidade_edicao)
+                        ),
+                        forma_pagamento=forma_edicao,
+                        categoria=categoria_edicao,
+                        pessoa=pessoa_edicao,
+                        pagador=pagador_edicao,
+                        classificacao=classificacao_edicao,
+                    ),
+                    "Cobrança recorrente atualizada.",
+                )
 
             alteracoes = recorrencia.get("alteracoes", [])
             if alteracoes:
@@ -337,4 +484,41 @@ def render_recorrencias():
                             valor_reajustado,
                         ),
                         "Novo valor aplicado às cobranças futuras.",
+                    )
+
+            with st.form(f"form_excluir_recorrencia_{recorrencia['id']}"):
+                st.markdown("**🗑️ Excluir recorrência**")
+                confirmar_exclusao = st.checkbox(
+                    "Confirmo a exclusão desta recorrência",
+                    key=f"recorrencia_confirmar_exclusao_{recorrencia['id']}",
+                )
+                remover_futuros = st.checkbox(
+                    "Remover lançamentos vinculados deste mês em diante",
+                    value=True,
+                    help="Desmarque para manter esses lançamentos como despesas avulsas.",
+                    key=f"recorrencia_remover_futuros_{recorrencia['id']}",
+                )
+                remover_passados = st.checkbox(
+                    "Remover também lançamentos vinculados de meses passados",
+                    value=False,
+                    key=f"recorrencia_remover_passados_{recorrencia['id']}",
+                )
+                confirmar_excluir = st.form_submit_button(
+                    "🗑️ Excluir recorrência"
+                )
+
+            if confirmar_excluir:
+                if not confirmar_exclusao:
+                    st.warning("Marque a confirmação antes de excluir.")
+                else:
+                    _salvar_operacao(
+                        dados,
+                        mes_global,
+                        lambda: excluir_recorrencia(
+                            dados,
+                            recorrencia["id"],
+                            remover_lancamentos_futuros=remover_futuros,
+                            remover_lancamentos_passados=remover_passados,
+                        ),
+                        "Recorrência excluída.",
                     )
