@@ -884,6 +884,7 @@ def render_renda():
         st.session_state.pop(
             f"confirmar_exclusao_renda_{mes_limpar_campos}", None
         )
+        st.session_state.pop("renda_contexto_widget_ativo", None)
 
     meses_renda = sorted(
         set(rendas) | {date.today().strftime("%Y-%m"), mes_global},
@@ -892,7 +893,10 @@ def render_renda():
     mes_pendente = st.session_state.pop("renda_mes_pendente", None)
     if isinstance(mes_pendente, str) and mes_pendente in meses_renda:
         st.session_state["mes_renda"] = mes_pendente
-    if st.session_state.get("mes_renda") not in meses_renda:
+    if (
+        "mes_renda" in st.session_state
+        and st.session_state["mes_renda"] not in meses_renda
+    ):
         st.session_state["mes_renda"] = (
             mes_global if mes_global in meses_renda else meses_renda[0]
         )
@@ -902,10 +906,18 @@ def render_renda():
 
     col1, col2 = st.columns([2, 1])
     with col1:
+        argumentos_mes = {
+            "options": meses_renda,
+            "format_func": lambda m: f"{m[5:]}/{m[:4]}",
+            "key": "mes_renda",
+        }
+        if "mes_renda" not in st.session_state:
+            argumentos_mes["index"] = (
+                meses_renda.index(mes_global)
+                if mes_global in meses_renda else 0
+            )
         mes_renda = st.selectbox(
-            "Mês de referência", options=meses_renda,
-            index=meses_renda.index(mes_global) if mes_global in meses_renda else 0,
-            format_func=lambda m: f"{m[5:]}/{m[:4]}", key="mes_renda"
+            "Mês de referência", **argumentos_mes
         )
     with col2:
         novo_mes = st.text_input("Adicionar novo mês (YYYY-MM)", placeholder="2026-11",
@@ -938,6 +950,16 @@ def render_renda():
     st.divider()
 
     renda_mes = rendas.get(mes_renda, {})
+    contexto_widget = (mes_renda, p1, p2)
+    if st.session_state.get("renda_contexto_widget_ativo") != contexto_widget:
+        st.session_state[f"renda_p1_{mes_renda}"] = float(
+            renda_mes.get(p1, 0.0)
+        )
+        st.session_state[f"renda_p2_{mes_renda}"] = float(
+            renda_mes.get(p2, 0.0)
+        )
+        st.session_state["renda_contexto_widget_ativo"] = contexto_widget
+
     st.caption(
         "Edite os valores e salve por cima do registro do mês. Informe 0 para "
         "zerar a renda de uma pessoa."
@@ -945,15 +967,21 @@ def render_renda():
 
     col_p1, col_p2 = st.columns(2)
     with col_p1:
-        val_p1 = st.number_input(f"Renda {p1} em {mes_renda} (R$)",
-                                min_value=0.0, step=50.0, format="%.2f",
-                                value=float(renda_mes.get(p1, 0.0)),
-                                key=f"renda_p1_{mes_renda}")
+        val_p1 = st.number_input(
+            f"Renda {p1} em {mes_renda} (R$)",
+            min_value=0.0,
+            step=50.0,
+            format="%.2f",
+            key=f"renda_p1_{mes_renda}",
+        )
     with col_p2:
-        val_p2 = st.number_input(f"Renda {p2} em {mes_renda} (R$)",
-                                min_value=0.0, step=50.0, format="%.2f",
-                                value=float(renda_mes.get(p2, 0.0)),
-                                key=f"renda_p2_{mes_renda}")
+        val_p2 = st.number_input(
+            f"Renda {p2} em {mes_renda} (R$)",
+            min_value=0.0,
+            step=50.0,
+            format="%.2f",
+            key=f"renda_p2_{mes_renda}",
+        )
 
     if st.button("💾 Salvar renda", type="primary", key="btn_salvar_renda"):
         def salvar_renda():
