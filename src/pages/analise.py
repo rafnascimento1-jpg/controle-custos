@@ -50,14 +50,21 @@ def render_acerto():
         chave_modo_divisao,
         labels_modo.get(dados["modo_divisao_padrao"], "Padrão (50% / 50%)"),
     )
-    st.selectbox(
+    modo_divisao_label = st.selectbox(
         "Proporção das despesas conjuntas",
         options=list(modos_divisao),
         key=chave_modo_divisao,
         on_change=salvar_preferencia_divisao,
         args=("modo_divisao_padrao", chave_modo_divisao),
     )
-    modo_divisao_selecionado = modos_divisao[st.session_state[chave_modo_divisao]]
+    if (
+        not isinstance(modo_divisao_label, str)
+        or modo_divisao_label not in modos_divisao
+    ):
+        modo_divisao_label = labels_modo.get(
+            dados["modo_divisao_padrao"], "Padrão (50% / 50%)"
+        )
+    modo_divisao_selecionado = modos_divisao[modo_divisao_label]
     if modo_divisao_selecionado == "manual":
         chave_porcentagem_manual = f"porcentagem_manual_{CURRENT_WORKSPACE_ID}"
         st.session_state.setdefault(

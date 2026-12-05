@@ -2,23 +2,29 @@ import streamlit as st
 
 st.set_page_config(page_title="Controle de Custos", page_icon="💰", layout="wide")
 
-from datetime import date, timedelta
+from copy import deepcopy
+from datetime import date, datetime, timedelta
+from html import escape as html_escape
 
 from src.config import aplicar_estilos
 from src.finance_engine import obter_opcoes_membros
 from src.firebase_service import (
-    autenticar_usuario, carregar_dados, db, obter_workspace_usuario,
+    autenticar_usuario, carregar_dados, db, obter_workspace_usuario, salvar_dados,
     solicitar_redefinicao_senha,
 )
 from src.pages.analise import render_acerto, render_acertos_pendentes, render_relatorios
+from src.pages.backup import render_backup
 from src.pages.configuracao import (
     render_categorias, render_importar, render_preset_lancamento,
 )
+from src.pages.faturas_cartao import render_faturas_cartao
 from src.pages.operacao import render_lista, render_novo, render_renda
 from src.pages.planejamento import (
     render_contratos, render_dividas, render_financiamentos, render_orcamentos,
     render_projecao,
 )
+from src.pages.recorrencias import render_recorrencias
+from src.recurrence_service import sincronizar_recorrencias
 from src.utils import fmt_moeda, get_renda, lancamentos_df, mes_ref_de, somar_meses
 
 aplicar_estilos()
@@ -133,21 +139,81 @@ def resumo_topo():
         st.info("👋 Bem-vindo! Comece cadastrando um lançamento na aba **➕ Novo**.")
         st.divider()
 
-st.markdown("""
-<div class="main-title"><span style="color: #10b981;">💰</span> Controle de Custos</div>
-""", unsafe_allow_html=True)
-st.markdown('<div class="subtitle">Gerencie despesas e receitas com sincronização no Firebase Firestore</div>',
-            unsafe_allow_html=True)
-
-
+mes_ativo_label = (
+    f"{st.session_state.mes_referencia_global[5:]}/"
+    f"{st.session_state.mes_referencia_global[:4]}"
+)
+st.markdown(
+    f"""
+    <div class="app-heading">
+        <div class="app-brand">
+            <div class="main-title"><span class="brand-icon">💰</span> Controle de Custos</div>
+        </div>
+        <span class="active-month-badge">📅 Mês ativo · {html_escape(mes_ativo_label)}</span>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 with st.sidebar:
-    st.caption(f"👤 {st.session_state['user']['email']}")
-    if st.button("🚪 Sair", key="btn_sair"):
-        st.session_state.clear()
-        st.rerun()
+    st.subheader("📅 Mês de referência")
 
-    with st.expander("🔗 Compartilhar Banco de Dados"):
+    # Lista de meses disponíveis (baseado nos dados + corrente + próximo)
+    meses_disponiveis = sorted(set(
+        [date.today().strftime("%Y-%m"),
+         somar_meses(date.today(), 1).strftime("%Y-%m"),
+         somar_meses(date.today(), -1).strftime("%Y-%m")] +
+        list(dados["rendas"].keys()) +
+        list(dados.get("metas", {}).keys()) +
+        [l.get("mes_referencia", "") for l in dados["lancamentos"] if l.get("mes_referencia")]
+    ), reverse=True)
+    meses_disponiveis = [m for m in meses_disponiveis if m]
+
+    mes_atual_global = st.session_state.mes_referencia_global
+    if mes_atual_global not in meses_disponiveis:
+        meses_disponiveis.insert(0, mes_atual_global)
+
+    mes_escolhido = st.selectbox(
+        "Selecione",
+        options=meses_disponiveis,
+        index=meses_disponiveis.index(mes_atual_global),
+        format_func=lambda m: f"{m[5:]}/{m[:4]}",
+        key="sidebar_mes_sel",
+        label_visibility="collapsed",
+    )
+    st.session_state.mes_referencia_global = mes_escolhido
+
+    # Campo manual para digitar um mês específico
+    novo_mes_sidebar = st.text_input(
+        "Ou digite (YYYY-MM)",
+        placeholder="Ex: 2026-12",
+        key="sidebar_mes_input",
+        label_visibility="collapsed",
+    )
+    if novo_mes_sidebar and len(novo_mes_sidebar) == 7 and novo_mes_sidebar[4] == "-":
+        try:
+            mes_manual = datetime.strptime(novo_mes_sidebar, "%Y-%m")
+            if mes_manual.strftime("%Y-%m") != novo_mes_sidebar:
+                raise ValueError
+            st.session_state.mes_referencia_global = novo_mes_sidebar
+        except ValueError:
+            st.caption("⚠️ Formato inválido. Use YYYY-MM.")
+
+    st.toggle("👁️ Mostrar valores", value=True, key="mostrar_valores")
+    st.caption(
+        "👁️ Valores visíveis"
+        if st.session_state.get("mostrar_valores", True)
+        else "🙈 Valores ocultos"
+    )
+    st.divider()
+
+    with st.expander("👤 Conta e Workspace"):
+        st.caption(f"👤 {st.session_state['user']['email']}")
+        if st.button("🚪 Sair", key="btn_sair"):
+            st.session_state.clear()
+            st.rerun()
+
+        st.markdown("**🔗 Compartilhar Banco de Dados**")
         st.write("Compartilhe este código com quem deve usar o mesmo banco:")
         st.code(CURRENT_WORKSPACE_ID)
 
@@ -194,73 +260,35 @@ with st.sidebar:
                     st.session_state.pop("dados", None)
                     st.rerun()
 
-    st.header("⚙️ Configurações")
-    st.toggle("👁️ Mostrar valores", value=True, key="mostrar_valores")
-    if st.session_state.get("mostrar_valores", True):
-        st.caption("👁️ Valores visíveis")
+        st.divider()
+        if st.button("🔄 Recarregar dados do Firebase", key="btn_reconectar"):
+            usuario_atual = st.session_state["user"]
+            workspace_atual = st.session_state["workspace_id"]
+            st.session_state.clear()
+            st.session_state["user"] = usuario_atual
+            st.session_state["workspace_id"] = workspace_atual
+            st.rerun()
+        st.caption("Sincroniza automaticamente ao salvar/editar")
+
+if dados.get("recorrencias"):
+    lancamentos_antes_da_sincronizacao = deepcopy(dados["lancamentos"])
+    try:
+        recorrencias_sincronizadas = sincronizar_recorrencias(
+            dados, st.session_state.mes_referencia_global
+        )
+    except ValueError as erro:
+        dados["lancamentos"] = lancamentos_antes_da_sincronizacao
+        st.error(f"Não foi possível atualizar as cobranças recorrentes: {erro}")
     else:
-        st.caption("🙈 Valores ocultos")
-
-    if st.button("🔄 Recarregar dados do Firebase", key="btn_reconectar"):
-        usuario_atual = st.session_state["user"]
-        workspace_atual = st.session_state["workspace_id"]
-        st.session_state.clear()
-        st.session_state["user"] = usuario_atual
-        st.session_state["workspace_id"] = workspace_atual
-        st.rerun()
-    st.caption("Sincroniza automaticamente ao salvar/editar")
-    st.divider()
-
-    # 🆕 Mês de referência global editável
-    st.subheader("📅 Mês de referência")
-
-    # Lista de meses disponíveis (baseado nos dados + corrente + próximo)
-    meses_disponiveis = sorted(set(
-        [date.today().strftime("%Y-%m"),
-         somar_meses(date.today(), 1).strftime("%Y-%m"),
-         somar_meses(date.today(), -1).strftime("%Y-%m")] +
-        list(dados["rendas"].keys()) +
-        list(dados.get("metas", {}).keys()) +
-        [l.get("mes_referencia", "") for l in dados["lancamentos"] if l.get("mes_referencia")]
-    ), reverse=True)
-    meses_disponiveis = [m for m in meses_disponiveis if m]
-
-    mes_atual_global = st.session_state.mes_referencia_global
-    if mes_atual_global not in meses_disponiveis:
-        meses_disponiveis.insert(0, mes_atual_global)
-
-    mes_escolhido = st.selectbox(
-        "Selecione",
-        options=meses_disponiveis,
-        index=meses_disponiveis.index(mes_atual_global),
-        format_func=lambda m: f"{m[5:]}/{m[:4]}",
-        key="sidebar_mes_sel",
-        label_visibility="collapsed",
-    )
-    st.session_state.mes_referencia_global = mes_escolhido
-
-    # Campo manual para digitar um mês específico
-    novo_mes_sidebar = st.text_input(
-        "Ou digite (YYYY-MM)",
-        placeholder="Ex: 2026-12",
-        key="sidebar_mes_input",
-        label_visibility="collapsed",
-    )
-    if novo_mes_sidebar and len(novo_mes_sidebar) == 7 and novo_mes_sidebar[4] == "-":
-        try:
-            int(novo_mes_sidebar[:4])
-            int(novo_mes_sidebar[5:])
-            st.session_state.mes_referencia_global = novo_mes_sidebar
-        except ValueError:
-            st.caption("⚠️ Formato inválido. Use YYYY-MM.")
-
-    st.caption(f"📍 Mês ativo: **{st.session_state.mes_referencia_global[5:]}/{st.session_state.mes_referencia_global[:4]}**")
-    st.divider()
+        if recorrencias_sincronizadas and not salvar_dados(dados):
+            dados["lancamentos"] = lancamentos_antes_da_sincronizacao
 
 paginas_por_secao = {
     "Operação": {
         "➕ Novo Lançamento": render_novo,
         "📋 Lançamentos": render_lista,
+        "💳 Faturas de Cartão": render_faturas_cartao,
+        "🔁 Assinaturas & Recorrências": render_recorrencias,
         "💼 Renda Mensal": render_renda,
     },
     "Planejamento": {
@@ -279,23 +307,100 @@ paginas_por_secao = {
         "🏷️ Categorias": render_categorias,
         "🎛️ Preset de Lançamentos": render_preset_lancamento,
         "⚙️ Importar Excel": render_importar,
+        "💾 Backup Mensal": render_backup,
     },
 }
 
-secao_ativa = st.segmented_control(
+secoes_disponiveis = list(paginas_por_secao)
+if not secoes_disponiveis:
+    st.error("Nenhuma seção de navegação está disponível.")
+    st.stop()
+
+secao_padrao = (
+    "Operação" if "Operação" in paginas_por_secao else secoes_disponiveis[0]
+)
+ultima_secao_valida = st.session_state.get(
+    "ultima_secao_valida", secao_padrao
+)
+if (
+    not isinstance(ultima_secao_valida, str)
+    or ultima_secao_valida not in paginas_por_secao
+):
+    ultima_secao_valida = secao_padrao
+
+if (
+    "nav_secao" in st.session_state
+    and (
+        not isinstance(st.session_state["nav_secao"], str)
+        or st.session_state["nav_secao"] not in paginas_por_secao
+    )
+):
+    st.session_state["nav_secao"] = ultima_secao_valida
+
+secao_widget = st.segmented_control(
     "Seção",
-    options=list(paginas_por_secao),
-    default="Operação",
+    options=secoes_disponiveis,
+    default=ultima_secao_valida,
     key="nav_secao",
     label_visibility="collapsed",
     width="stretch",
 )
+if isinstance(secao_widget, str) and secao_widget in paginas_por_secao:
+    secao_ativa = secao_widget
+    st.session_state["ultima_secao_valida"] = secao_ativa
+else:
+    secao_ativa = ultima_secao_valida
+
+paginas_disponiveis = list(paginas_por_secao.get(secao_ativa, {}))
+if not paginas_disponiveis:
+    st.error(f"Nenhuma página disponível na seção {secao_ativa}.")
+    st.stop()
+
+chave_pagina = f"nav_pagina_{secao_ativa}"
+chave_ultima_pagina = f"ultima_pagina_valida_{secao_ativa}"
+ultima_pagina_valida = st.session_state.get(
+    chave_ultima_pagina, paginas_disponiveis[0]
+)
+if (
+    not isinstance(ultima_pagina_valida, str)
+    or ultima_pagina_valida not in paginas_disponiveis
+):
+    ultima_pagina_valida = paginas_disponiveis[0]
+if (
+    chave_pagina in st.session_state
+    and (
+        not isinstance(st.session_state[chave_pagina], str)
+        or st.session_state[chave_pagina] not in paginas_disponiveis
+    )
+):
+    st.session_state[chave_pagina] = ultima_pagina_valida
+
 pagina_ativa = st.selectbox(
     "Página",
-    options=list(paginas_por_secao[secao_ativa]),
-    key=f"nav_pagina_{secao_ativa}",
+    options=paginas_disponiveis,
+    index=paginas_disponiveis.index(ultima_pagina_valida),
+    key=chave_pagina,
     label_visibility="collapsed",
 )
+if isinstance(pagina_ativa, str) and pagina_ativa in paginas_disponiveis:
+    st.session_state[chave_ultima_pagina] = pagina_ativa
+else:
+    pagina_ativa = ultima_pagina_valida
+
 st.divider()
 resumo_topo()
-paginas_por_secao[secao_ativa][pagina_ativa]()
+st.markdown(
+    f"""
+    <div class="page-breadcrumb">
+        <span>{html_escape(secao_ativa)}</span>
+        <span class="breadcrumb-separator">›</span>
+        <strong>{html_escape(pagina_ativa)}</strong>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+render_pagina = paginas_por_secao.get(secao_ativa, {}).get(pagina_ativa)
+if callable(render_pagina):
+    render_pagina()
+else:
+    st.error("A página selecionada não está disponível. Selecione outra opção.")

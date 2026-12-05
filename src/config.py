@@ -44,21 +44,81 @@ def aplicar_estilos():
     [data-testid="stSidebar"] > div:first-child {
         background-color: transparent;
     }
+    [data-testid="stSidebar"] .stSelectbox,
+    [data-testid="stSidebar"] .stTextInput {
+        margin-bottom: 0.35rem;
+    }
+    [data-testid="stSidebar"] [data-testid="stExpander"] {
+        margin-top: 0.25rem;
+        background-color: rgba(30, 41, 59, 0.58);
+    }
+    [data-testid="stSidebar"] [data-testid="stExpander"] summary {
+        font-weight: 600;
+    }
+    .app-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.25rem;
+        margin-bottom: 1.15rem;
+    }
+    .app-brand {
+        min-width: 0;
+    }
     .main-title {
-        font-size: 2.2rem !important;
+        font-size: clamp(1.6rem, 3.4vw, 2.2rem) !important;
         font-weight: 700 !important;
         color: var(--slate-text) !important;
         margin-bottom: 0 !important;
         display: inline-block !important;
     }
+    .brand-icon {
+        color: var(--emerald);
+    }
     .subtitle {
         color: var(--slate-muted);
         font-size: 0.9rem;
         margin-top: -5px;
-        margin-bottom: 1.25rem;
+        margin-bottom: 0;
+        line-height: 1.5;
+    }
+    .active-month-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        flex: 0 0 auto;
+        padding: 0.48rem 0.78rem;
+        border: 1px solid rgba(147, 197, 253, 0.28);
+        border-radius: 999px;
+        background: rgba(59, 130, 246, 0.12);
+        color: #bfdbfe;
+        font-size: 0.82rem;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .page-breadcrumb {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin: 0.25rem 0 0.85rem;
+        color: var(--slate-muted);
+        font-size: 0.82rem;
+        line-height: 1.4;
+    }
+    .page-breadcrumb strong {
+        color: #cbd5e1;
+        font-weight: 600;
+    }
+    .breadcrumb-separator {
+        color: #64748b;
     }
     [data-testid="stMetric"] {
-        background-color: var(--slate-surface);
+        background: linear-gradient(
+            145deg,
+            rgba(30, 41, 59, 0.98),
+            rgba(23, 35, 54, 0.98)
+        );
         border: 1px solid var(--slate-border);
         padding: 1rem 1.15rem;
         border-radius: 12px;
@@ -66,10 +126,17 @@ def aplicar_estilos():
         overflow: visible !important;
         min-width: 0 !important;
         min-height: 7rem;
+        transition: border-color 0.18s ease, box-shadow 0.18s ease,
+                    transform 0.18s ease;
+    }
+    [data-testid="stMetric"]:hover {
+        border-color: rgba(16, 185, 129, 0.42);
+        box-shadow: 0 7px 18px rgba(2, 6, 23, 0.24);
+        transform: translateY(-1px);
     }
     [data-testid="stMetricLabel"] {
         font-size: 0.82rem;
-        font-weight: 500;
+        font-weight: 550;
         color: var(--slate-muted);
         white-space: normal !important;
         line-height: 1.4;
@@ -246,8 +313,21 @@ def aplicar_estilos():
         margin-top: 0.3rem;
     }
     @media (max-width: 640px) {
-        .main-title, div[style*="font-size: 2.2rem"] {
-            font-size: 1.5rem !important;
+        .app-heading {
+            align-items: flex-start;
+            flex-direction: column;
+            gap: 0.65rem;
+            margin-bottom: 1rem;
+        }
+        .main-title {
+            font-size: 1.55rem !important;
+        }
+        .subtitle {
+            font-size: 0.82rem;
+        }
+        .active-month-badge {
+            padding: 0.4rem 0.68rem;
+            font-size: 0.76rem;
         }
         [data-testid="stMetric"] {
             padding: 0.8rem !important;
@@ -275,6 +355,15 @@ def aplicar_estilos():
         }
         .tab-header {
             padding: 0.9rem 1rem;
+        }
+        .page-breadcrumb {
+            margin-bottom: 0.65rem;
+            font-size: 0.76rem;
+        }
+    }
+    @media (hover: none) {
+        [data-testid="stMetric"]:hover {
+            transform: none;
         }
     }
     @media (prefers-reduced-motion: reduce) {

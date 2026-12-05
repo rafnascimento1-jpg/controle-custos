@@ -110,6 +110,7 @@ def obter_workspace_usuario(user_uid):
 def dados_iniciais():
     return {
         "lancamentos": [],
+        "recorrencias": [],
         "membros": ["Pessoa 1", "Pessoa 2"],
         "modo_divisao_padrao": "50/50",
         "porcentagem_manual_p1": 50.0,
@@ -144,6 +145,7 @@ def carregar_dados():
     dados = descriptografar_dados(dados_raw)
     membros_ausentes = "membros" not in dados
     dados.setdefault("lancamentos", [])
+    dados.setdefault("recorrencias", [])
     dados.setdefault("categorias", CATEGORIAS_PADRAO.copy())
     dados.setdefault("orcamentos", {})
     dados.setdefault("acertos", [])

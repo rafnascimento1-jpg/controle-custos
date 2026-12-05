@@ -34,6 +34,11 @@ def renomear_membros_dados(dados, membros_antigos, membros_novos):
             if lancamento.get(campo) in nomes:
                 lancamento[campo] = nomes[lancamento[campo]]
 
+    for recorrencia in dados.get("recorrencias", []):
+        for campo in ("pessoa", "pagador"):
+            if recorrencia.get(campo) in nomes:
+                recorrencia[campo] = nomes[recorrencia[campo]]
+
     for colecao in ("dividas", "financiamentos"):
         for item in dados[colecao]:
             if item.get("pessoa") in nomes:
@@ -129,11 +134,19 @@ def salvar_preferencia_divisao(campo, chave_widget):
     )
     valor_novo = st.session_state[chave_widget]
     if campo == "modo_divisao_padrao":
-        valor_novo = {
+        opcoes_modo = {
             "Padrão (50% / 50%)": "50/50",
             "Proporcional à Renda do Mês": "proporcional",
             "Personalizada (Porcentagem manual)": "manual",
-        }[valor_novo]
+        }
+        if not isinstance(valor_novo, str) or valor_novo not in opcoes_modo:
+            st.session_state[chave_widget] = {
+                "50/50": "Padrão (50% / 50%)",
+                "proporcional": "Proporcional à Renda do Mês",
+                "manual": "Personalizada (Porcentagem manual)",
+            }.get(valor_anterior, "Padrão (50% / 50%)")
+            return
+        valor_novo = opcoes_modo[valor_novo]
     else:
         valor_novo = float(valor_novo)
 
