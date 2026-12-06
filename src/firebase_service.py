@@ -116,6 +116,7 @@ def dados_iniciais():
         "porcentagem_manual_p1": 50.0,
         "categorias": CATEGORIAS_PADRAO.copy(),
         "orcamentos": {},
+        "icones_categorias": {},
         "acertos": [],
         "rendas": {},
         "dividas": [],
@@ -148,6 +149,8 @@ def carregar_dados():
     dados.setdefault("recorrencias", [])
     dados.setdefault("categorias", CATEGORIAS_PADRAO.copy())
     dados.setdefault("orcamentos", {})
+    if not isinstance(dados.get("icones_categorias"), dict):
+        dados["icones_categorias"] = {}
     dados.setdefault("acertos", [])
     dados.setdefault("rendas", {})
     dados.setdefault("dividas", [])

@@ -403,7 +403,9 @@ def _salvar_icone_categoria(categoria, icone):
         dados["icones_categorias"] = icones_anteriores
     else:
         dados.pop("icones_categorias", None)
-    st.error("Não foi possível salvar o ícone da categoria.")
+    st.error(
+        "O ícone foi revertido. Consulte a mensagem detalhada do Firestore acima."
+    )
     return False
 
 
