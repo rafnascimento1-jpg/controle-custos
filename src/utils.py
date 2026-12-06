@@ -6,6 +6,23 @@ import streamlit as st
 
 from src.firebase_service import salvar_dados
 
+ICONE_CATEGORIA_FALLBACK = "🏷️"
+ICONES_CATEGORIA_PADRAO = {
+    "Alimentação": "🍽️",
+    "Transporte": "🚗",
+    "Moradia": "🏠",
+    "Lazer": "🎉",
+    "Saúde": "❤️",
+    "Educação": "📚",
+    "Compras": "🛍️",
+    "Contas": "🧾",
+    "Outros": "📦",
+}
+ICONES_CATEGORIA_OPCOES = [
+    "🍽️", "🚗", "🏠", "🎉", "❤️", "📚", "🛍️", "🧾", "📦",
+    "🏷️", "💳", "✈️", "🐾", "🎁", "💻", "⚡", "🏥", "🚌",
+]
+
 
 def fmt_moeda(v):
     # Verifica se o modo privacidade está ativado
@@ -105,6 +122,60 @@ def obter_meta_mes(dados, mes_ref, categoria):
 
 def get_meta(dados, mes):
     return obter_meta_mes(dados, mes, "despesa_total")
+
+
+def obter_icone_categoria(dados, categoria):
+    icones = dados.get("icones_categorias", {})
+    if isinstance(icones, dict):
+        icone_customizado = icones.get(categoria)
+        if isinstance(icone_customizado, str) and icone_customizado.strip():
+            return icone_customizado.strip()
+    return (
+        ICONES_CATEGORIA_PADRAO.get(categoria) or ICONE_CATEGORIA_FALLBACK
+    )
+
+
+def salvar_icone_categoria(
+    dados, categoria, icone, categoria_anterior=None
+):
+    if icone is not None:
+        if not isinstance(icone, str) or not icone.strip():
+            st.error("Informe um ícone válido para a categoria.")
+            return False
+        icone = icone.strip()
+
+    icones_originais = dados.get("icones_categorias")
+    icones_existiam = "icones_categorias" in dados
+    if isinstance(icones_originais, dict):
+        icones = icones_originais
+        icones_antes = icones.copy()
+    else:
+        icones = {}
+        icones_antes = None
+    dados["icones_categorias"] = icones
+
+    if categoria_anterior is not None and categoria_anterior != categoria:
+        icones.pop(categoria_anterior, None)
+    if icone is None or icone == (
+        ICONES_CATEGORIA_PADRAO.get(categoria) or ICONE_CATEGORIA_FALLBACK
+    ):
+        icones.pop(categoria, None)
+    else:
+        icones[categoria] = icone
+
+    if salvar_dados(dados):
+        return True
+
+    if isinstance(icones_originais, dict):
+        icones_originais.clear()
+        icones_originais.update(icones_antes)
+        dados["icones_categorias"] = icones_originais
+    elif icones_existiam:
+        dados["icones_categorias"] = icones_originais
+    else:
+        dados.pop("icones_categorias", None)
+    return False
+
 
 def badge(texto, cor="verde"):
     """Retorna HTML de um badge colorido no tema Dark Slate."""

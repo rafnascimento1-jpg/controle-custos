@@ -1,5 +1,7 @@
-import uuid
+from copy import deepcopy
 from datetime import date, datetime
+from html import escape as html_escape
+import uuid
 
 import pandas as pd
 import streamlit as st
@@ -7,7 +9,56 @@ import streamlit as st
 from src.config import CLASSIFICACOES, FORMAS_PAGAMENTO
 from src.finance_engine import obter_opcoes_membros, renomear_membros_dados
 from src.firebase_service import salvar_dados
-from src.utils import cabecalho_aba, calcular_parcelas, somar_meses
+from src.utils import (
+    ICONE_CATEGORIA_FALLBACK, ICONES_CATEGORIA_OPCOES,
+    ICONES_CATEGORIA_PADRAO, cabecalho_aba, calcular_parcelas,
+    obter_icone_categoria, salvar_icone_categoria, somar_meses,
+)
+
+
+def _render_seletor_icone_categoria(categoria, icone_atual, chave):
+    opcoes = ["Padrão da categoria", *ICONES_CATEGORIA_OPCOES, "Personalizado"]
+    if icone_atual == (
+        ICONES_CATEGORIA_PADRAO.get(categoria) or ICONE_CATEGORIA_FALLBACK
+    ):
+        indice = 0
+    elif icone_atual in ICONES_CATEGORIA_OPCOES:
+        indice = opcoes.index(icone_atual)
+    else:
+        indice = len(opcoes) - 1
+
+    selecao = st.selectbox(
+        "Ícone",
+        options=opcoes,
+        index=indice,
+        key=f"{chave}_opcao",
+    )
+    icone_personalizado = st.text_input(
+        "Emoji personalizado (usado com a opção Personalizado)",
+        value=(
+            icone_atual
+            if icone_atual not in ICONES_CATEGORIA_OPCOES
+            and icone_atual != (
+                ICONES_CATEGORIA_PADRAO.get(categoria)
+                or ICONE_CATEGORIA_FALLBACK
+            )
+            else ""
+        ),
+        max_chars=8,
+        key=f"{chave}_personalizado",
+    ).strip()
+    if selecao == "Padrão da categoria":
+        return selecao
+    return icone_personalizado if selecao == "Personalizado" else selecao
+
+
+def _icone_selecionado_categoria(categoria, selecao):
+    if selecao == "Padrão da categoria":
+        return (
+            ICONES_CATEGORIA_PADRAO.get(categoria)
+            or ICONE_CATEGORIA_FALLBACK
+        )
+    return selecao
 
 
 def render_preset_lancamento():
@@ -191,16 +242,44 @@ def render_categorias():
 
     st.divider()
     with st.form("nova_cat"):
-        c1, c2 = st.columns([3, 1])
-        nova = c1.text_input("Nova categoria", placeholder="Ex: Pets", key="nova_cat_input")
-        if c2.form_submit_button("➕ Adicionar", type="primary"):
-            if nova and nova not in dados["categorias"]:
-                dados["categorias"].append(nova)
-                if salvar_dados(dados):
-                    st.success(f"Categoria '{nova}' adicionada!")
-                    st.rerun()
-            elif nova in dados["categorias"]:
-                st.warning("Essa categoria já existe.")
+        c1, c2, c3 = st.columns([3, 2, 1])
+        nova = c1.text_input(
+            "Nova categoria",
+            placeholder="Ex: Pets",
+            key="nova_cat_input",
+        )
+        with c2:
+            icone_novo = _render_seletor_icone_categoria(
+                nova.strip(),
+                ICONES_CATEGORIA_PADRAO.get(nova.strip())
+                or ICONE_CATEGORIA_FALLBACK,
+                "nova_cat_icone",
+            )
+        adicionar_categoria = c3.form_submit_button(
+            "➕ Adicionar",
+            type="primary",
+        )
+    if adicionar_categoria:
+        nova = nova.strip()
+        icone_novo = _icone_selecionado_categoria(nova, icone_novo)
+        if not nova:
+            st.error("Informe o nome da categoria.")
+        elif not icone_novo:
+            st.error("Informe um emoji para a categoria.")
+        elif nova in dados["categorias"]:
+            st.warning("Essa categoria já existe.")
+        else:
+            dados_anteriores = deepcopy(dados)
+            dados["categorias"].append(nova)
+            if salvar_icone_categoria(dados, nova, icone_novo):
+                st.success(f"Categoria '{nova}' adicionada!")
+                st.rerun()
+            else:
+                dados.clear()
+                dados.update(dados_anteriores)
+                st.error(
+                    "A categoria não foi adicionada; as alterações foram revertidas."
+                )
 
     st.divider()
     st.write("**Categorias existentes (na ordem em que aparecem nos menus):**")
@@ -214,7 +293,10 @@ def render_categorias():
     for i, cat in enumerate(list(dados["categorias"])):
         # layout: [nome] [⬆️] [⬇️] [✏️] [🗑️]
         c1, c2, c3, c4, c5 = st.columns([4, 0.6, 0.6, 0.6, 1])
-        c1.write(f"**{i+1}.** 🏷️ {cat}")
+        icone_atual = obter_icone_categoria(dados, cat)
+        c1.markdown(
+            f"**{i+1}.** {html_escape(icone_atual)} {html_escape(str(cat))}"
+        )
 
         # Botão subir
         if c2.button(
@@ -246,11 +328,27 @@ def render_categorias():
 
         if categoria_em_edicao == cat:
             with st.form(f"form_editar_categoria_{i}"):
-                novo_nome = st.text_input("Novo nome da categoria", value=cat)
-                salvar_edicao = st.form_submit_button("💾 Salvar alteração")
+                nome_coluna, icone_coluna = st.columns([3, 2])
+                novo_nome = nome_coluna.text_input(
+                    "Novo nome da categoria",
+                    value=cat,
+                    key=f"editar_categoria_nome_{cat}",
+                )
+                with icone_coluna:
+                    icone_novo = _render_seletor_icone_categoria(
+                        cat,
+                        icone_atual,
+                        f"editar_categoria_icone_{cat}",
+                    )
+                salvar_edicao = st.form_submit_button(
+                    "💾 Salvar alteração"
+                )
 
             if salvar_edicao:
                 novo_nome = novo_nome.strip()
+                icone_novo = _icone_selecionado_categoria(
+                    novo_nome, icone_novo
+                )
                 nomes_existentes = {
                     categoria.strip().casefold()
                     for categoria in dados["categorias"]
@@ -258,36 +356,56 @@ def render_categorias():
                 }
                 if not novo_nome:
                     st.error("O nome da categoria não pode ficar em branco.")
+                elif not icone_novo:
+                    st.error("Informe um emoji para a categoria.")
                 elif novo_nome.casefold() in nomes_existentes:
                     st.error("Já existe uma categoria com esse nome.")
-                elif novo_nome != cat:
-                    indice = dados["categorias"].index(cat)
-                    dados["categorias"][indice] = novo_nome
-                    if cat in dados["orcamentos"]:
-                        dados["orcamentos"][novo_nome] = dados["orcamentos"].pop(cat)
-                    for metas_mes in dados.get("metas", {}).values():
-                        if isinstance(metas_mes, dict) and cat in metas_mes:
-                            metas_mes[novo_nome] = metas_mes.pop(cat)
-                    for lancamento in dados["lancamentos"]:
-                        if lancamento.get("categoria") == cat:
-                            lancamento["categoria"] = novo_nome
-                    if salvar_dados(dados):
+                else:
+                    dados_anteriores = deepcopy(dados)
+                    if novo_nome != cat:
+                        indice = dados["categorias"].index(cat)
+                        dados["categorias"][indice] = novo_nome
+                        if cat in dados["orcamentos"]:
+                            dados["orcamentos"][novo_nome] = (
+                                dados["orcamentos"].pop(cat)
+                            )
+                        for metas_mes in dados.get("metas", {}).values():
+                            if isinstance(metas_mes, dict) and cat in metas_mes:
+                                metas_mes[novo_nome] = metas_mes.pop(cat)
+                        for lancamento in dados["lancamentos"]:
+                            if lancamento.get("categoria") == cat:
+                                lancamento["categoria"] = novo_nome
+
+                    if salvar_icone_categoria(
+                        dados,
+                        novo_nome,
+                        icone_novo,
+                        categoria_anterior=cat if novo_nome != cat else None,
+                    ):
                         st.session_state.pop("categoria_em_edicao", None)
                         st.rerun()
-                else:
-                    st.session_state.pop("categoria_em_edicao", None)
-                    st.rerun()
+                    else:
+                        dados.clear()
+                        dados.update(dados_anteriores)
+                        st.error(
+                            "A alteração foi revertida porque não foi salva."
+                        )
 
         # Botão excluir
         if c5.button("🗑️ Excluir", key=f"cat_del_{cat}"):
+            dados_anteriores = deepcopy(dados)
             dados["categorias"].remove(cat)
             dados["orcamentos"].pop(cat, None)
             for metas_mes in dados.get("metas", {}).values():
                 if isinstance(metas_mes, dict):
                     metas_mes.pop(cat, None)
-            if salvar_dados(dados):
+            if salvar_icone_categoria(dados, cat, None):
                 st.success(f"'{cat}' removida.")
                 st.rerun()
+            else:
+                dados.clear()
+                dados.update(dados_anteriores)
+                st.error("A exclusão foi revertida porque não foi salva.")
 
 
 def render_importar():

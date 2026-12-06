@@ -11,26 +11,9 @@ import streamlit as st
 from src.finance_engine import obter_opcoes_membros
 from src.firebase_service import salvar_dados
 from src.utils import (
-    cabecalho_aba, fmt_moeda, lancamentos_df, mes_ref_de, obter_meta_mes,
-    somar_meses,
+    ICONE_CATEGORIA_FALLBACK, cabecalho_aba, fmt_moeda, lancamentos_df,
+    mes_ref_de, obter_icone_categoria, obter_meta_mes, somar_meses,
 )
-
-ICONE_CATEGORIA_FALLBACK = "🏷️"
-ICONES_CATEGORIA_PADRAO = {
-    "Alimentação": "🍽️",
-    "Transporte": "🚗",
-    "Moradia": "🏠",
-    "Lazer": "🎉",
-    "Saúde": "❤️",
-    "Educação": "📚",
-    "Compras": "🛍️",
-    "Contas": "🧾",
-    "Outros": "📦",
-}
-ICONES_CATEGORIA_OPCOES = [
-    "🍽️", "🚗", "🏠", "🎉", "❤️", "📚", "🛍️", "🧾", "📦",
-    "🏷️", "💳", "✈️", "🐾", "🎁", "💻", "⚡", "🏥", "🚌",
-]
 
 
 def _adicionar_meses(data_base: date, meses: int) -> date:
@@ -370,89 +353,6 @@ def _salvar_meta_categoria(mes_ref, categoria, chave_widget):
         metas.pop(mes_ref, None)
 
 
-def _salvar_icone_categoria(categoria, icone):
-    dados = st.session_state.dados
-    icones_anteriores = dados.get("icones_categorias")
-    icones_existiam = "icones_categorias" in dados
-    if isinstance(icones_anteriores, dict):
-        icones = icones_anteriores
-    else:
-        icones = {}
-        dados["icones_categorias"] = icones
-
-    valor_anterior_existia = categoria in icones
-    valor_anterior = icones.get(categoria)
-    icone_padrao = (
-        ICONES_CATEGORIA_PADRAO.get(categoria) or ICONE_CATEGORIA_FALLBACK
-    )
-    if icone == icone_padrao:
-        icones.pop(categoria, None)
-    else:
-        icones[categoria] = icone
-
-    if salvar_dados(dados):
-        st.toast("Ícone da categoria atualizado.")
-        return True
-
-    if isinstance(icones_anteriores, dict):
-        if valor_anterior_existia:
-            icones[categoria] = valor_anterior
-        else:
-            icones.pop(categoria, None)
-    elif icones_existiam:
-        dados["icones_categorias"] = icones_anteriores
-    else:
-        dados.pop("icones_categorias", None)
-    st.error(
-        "O ícone foi revertido. Consulte a mensagem detalhada do Firestore acima."
-    )
-    return False
-
-
-def _render_editor_icone_categoria(categoria, icone_atual):
-    icone_padrao = (
-        ICONES_CATEGORIA_PADRAO.get(categoria) or ICONE_CATEGORIA_FALLBACK
-    )
-    opcoes = ["Padrão da categoria", *ICONES_CATEGORIA_OPCOES, "Personalizado"]
-    if icone_atual == icone_padrao:
-        indice_inicial = 0
-    elif icone_atual in ICONES_CATEGORIA_OPCOES:
-        indice_inicial = opcoes.index(icone_atual)
-    else:
-        indice_inicial = len(opcoes) - 1
-
-    selecao = st.selectbox(
-        "Ícone",
-        options=opcoes,
-        index=indice_inicial,
-        key=f"orc_icone_selecao_{categoria}",
-    )
-    if selecao == "Padrão da categoria":
-        novo_icone = icone_padrao
-    elif selecao == "Personalizado":
-        novo_icone = st.text_input(
-            "Digite um emoji",
-            value=(
-                icone_atual
-                if icone_atual not in ICONES_CATEGORIA_OPCOES
-                and icone_atual != icone_padrao
-                else ""
-            ),
-            max_chars=8,
-            key=f"orc_icone_personalizado_{categoria}",
-        ).strip()
-    else:
-        novo_icone = selecao
-
-    if st.button(
-        "Salvar ícone",
-        key=f"orc_icone_salvar_{categoria}",
-        disabled=not novo_icone,
-    ):
-        if _salvar_icone_categoria(categoria, novo_icone):
-            st.rerun()
-
-
 def _excluir_meta_historica(mes_ref, categoria):
     dados = st.session_state.dados
     metas = dados.get("metas", {})
@@ -628,15 +528,8 @@ def render_orcamentos():
         for cat in dados["categorias"]
     }
     icones_categoria = {
-        cat: ICONES_CATEGORIA_PADRAO.get(cat) or ICONE_CATEGORIA_FALLBACK
-        for cat in dados["categorias"]
+        cat: obter_icone_categoria(dados, cat) for cat in dados["categorias"]
     }
-    icones_customizados = dados.get("icones_categorias", {})
-    if isinstance(icones_customizados, dict):
-        for cat in dados["categorias"]:
-            icone_customizado = icones_customizados.get(cat)
-            if isinstance(icone_customizado, str) and icone_customizado.strip():
-                icones_categoria[cat] = icone_customizado.strip()
     categorias_com_limite = []
     categorias_sem_limite = []
     for cat in dados["categorias"]:
@@ -718,7 +611,6 @@ def render_orcamentos():
                         on_change=_salvar_meta_categoria,
                         args=(mes_atual, cat, chave_widget),
                     )
-                    _render_editor_icone_categoria(cat, icones_categoria[cat])
 
     if categorias_sem_limite:
         with st.expander("➕ Categorias sem limite definido", expanded=False):
@@ -741,8 +633,6 @@ def render_orcamentos():
                     on_change=_salvar_meta_categoria,
                     args=(mes_atual, cat, chave_widget),
                 )
-                with coluna_categoria.popover("🎨 Alterar ícone"):
-                    _render_editor_icone_categoria(cat, icones_categoria[cat])
 
     with st.expander("📚 Histórico de metas mensais", expanded=False):
         historico = []
