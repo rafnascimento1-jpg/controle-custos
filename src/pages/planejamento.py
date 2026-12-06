@@ -15,6 +15,23 @@ from src.utils import (
     somar_meses,
 )
 
+ICONE_CATEGORIA_FALLBACK = "🏷️"
+ICONES_CATEGORIA_PADRAO = {
+    "Alimentação": "🍽️",
+    "Transporte": "🚗",
+    "Moradia": "🏠",
+    "Lazer": "🎉",
+    "Saúde": "❤️",
+    "Educação": "📚",
+    "Compras": "🛍️",
+    "Contas": "🧾",
+    "Outros": "📦",
+}
+ICONES_CATEGORIA_OPCOES = [
+    "🍽️", "🚗", "🏠", "🎉", "❤️", "📚", "🛍️", "🧾", "📦",
+    "🏷️", "💳", "✈️", "🐾", "🎁", "💻", "⚡", "🏥", "🚌",
+]
+
 
 def _adicionar_meses(data_base: date, meses: int) -> date:
     total_meses = data_base.month - 1 + meses
@@ -353,6 +370,87 @@ def _salvar_meta_categoria(mes_ref, categoria, chave_widget):
         metas.pop(mes_ref, None)
 
 
+def _salvar_icone_categoria(categoria, icone):
+    dados = st.session_state.dados
+    icones_anteriores = dados.get("icones_categorias")
+    icones_existiam = "icones_categorias" in dados
+    if isinstance(icones_anteriores, dict):
+        icones = icones_anteriores
+    else:
+        icones = {}
+        dados["icones_categorias"] = icones
+
+    valor_anterior_existia = categoria in icones
+    valor_anterior = icones.get(categoria)
+    icone_padrao = (
+        ICONES_CATEGORIA_PADRAO.get(categoria) or ICONE_CATEGORIA_FALLBACK
+    )
+    if icone == icone_padrao:
+        icones.pop(categoria, None)
+    else:
+        icones[categoria] = icone
+
+    if salvar_dados(dados):
+        st.toast("Ícone da categoria atualizado.")
+        return True
+
+    if isinstance(icones_anteriores, dict):
+        if valor_anterior_existia:
+            icones[categoria] = valor_anterior
+        else:
+            icones.pop(categoria, None)
+    elif icones_existiam:
+        dados["icones_categorias"] = icones_anteriores
+    else:
+        dados.pop("icones_categorias", None)
+    st.error("Não foi possível salvar o ícone da categoria.")
+    return False
+
+
+def _render_editor_icone_categoria(categoria, icone_atual):
+    icone_padrao = (
+        ICONES_CATEGORIA_PADRAO.get(categoria) or ICONE_CATEGORIA_FALLBACK
+    )
+    opcoes = ["Padrão da categoria", *ICONES_CATEGORIA_OPCOES, "Personalizado"]
+    if icone_atual == icone_padrao:
+        indice_inicial = 0
+    elif icone_atual in ICONES_CATEGORIA_OPCOES:
+        indice_inicial = opcoes.index(icone_atual)
+    else:
+        indice_inicial = len(opcoes) - 1
+
+    selecao = st.selectbox(
+        "Ícone",
+        options=opcoes,
+        index=indice_inicial,
+        key=f"orc_icone_selecao_{categoria}",
+    )
+    if selecao == "Padrão da categoria":
+        novo_icone = icone_padrao
+    elif selecao == "Personalizado":
+        novo_icone = st.text_input(
+            "Digite um emoji",
+            value=(
+                icone_atual
+                if icone_atual not in ICONES_CATEGORIA_OPCOES
+                and icone_atual != icone_padrao
+                else ""
+            ),
+            max_chars=8,
+            key=f"orc_icone_personalizado_{categoria}",
+        ).strip()
+    else:
+        novo_icone = selecao
+
+    if st.button(
+        "Salvar ícone",
+        key=f"orc_icone_salvar_{categoria}",
+        disabled=not novo_icone,
+    ):
+        if _salvar_icone_categoria(categoria, novo_icone):
+            st.rerun()
+
+
 def _excluir_meta_historica(mes_ref, categoria):
     dados = st.session_state.dados
     metas = dados.get("metas", {})
@@ -395,7 +493,7 @@ def render_orcamentos():
         df_mes = df[(df["tipo"] == "despesa") &
                     (df.apply(lambda r: mes_ref_de(r) == mes_atual, axis=1))].copy()
     else:
-        df_mes = pd.DataFrame()
+        df_mes = df.iloc[0:0].copy()
 
     metas_mes = dados.get("metas", {}).get(mes_atual, {})
     valores_orcamento = {
@@ -435,14 +533,33 @@ def render_orcamentos():
             background: #1e293b;
             border: 1px solid #334155;
             border-radius: 12px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            justify-content: space-between;
+            min-height: 190px;
             padding: 14px 16px;
-            margin: 4px 0 12px;
+            width: 100%;
         }
         .orcamento-card-titulo {
+            align-items: center;
             color: #f8fafc;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: space-between;
             font-size: 1rem;
             font-weight: 700;
             margin-bottom: 10px;
+        }
+        .orcamento-card-status {
+            border-radius: 999px;
+            font-size: 0.74rem;
+            font-weight: 650;
+            line-height: 1.35;
+            padding: 3px 10px;
+            white-space: nowrap;
         }
         .orcamento-card-detalhes {
             color: #cbd5e1;
@@ -455,6 +572,11 @@ def render_orcamentos():
         .orcamento-card-detalhes strong {
             color: #f8fafc;
         }
+        .orcamento-card-percentual {
+            color: #f8fafc;
+            font-size: 1rem;
+            font-weight: 750;
+        }
         .orcamento-barra-fundo {
             background: #334155;
             border-radius: 999px;
@@ -466,53 +588,87 @@ def render_orcamentos():
             border-radius: 999px;
             height: 100%;
         }
-        .orcamento-sem-limite {
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 12px;
-            color: #94a3b8;
-            font-size: 0.9rem;
-            padding: 14px 16px;
-            margin: 4px 0 12px;
-        }
         </style>
         """,
         unsafe_allow_html=True,
     )
     st.markdown("#### 🎯 Meta total de despesa")
-    resumo_colunas = st.columns(3)
+    percentual_global = gasto_total / meta_total * 100 if meta_total > 0 else None
+    texto_percentual_global = (
+        f"{percentual_global:.1f}%" if percentual_global is not None
+        else "Sem meta definida"
+    )
+    resumo_colunas = st.columns(4)
     for coluna, rotulo, valor in (
         (resumo_colunas[0], "Limites configurados", fmt_moeda(meta_total)),
         (resumo_colunas[1], "Gasto total realizado", fmt_moeda(gasto_total)),
         (resumo_colunas[2], "Saldo da meta", texto_saldo),
+        (resumo_colunas[3], "Percentual global atingido", texto_percentual_global),
     ):
         coluna.markdown(
             f'<div class="orcamento-resumo">'
             f'<div class="orcamento-resumo-label">{rotulo}</div>'
-            f'<div class="orcamento-resumo-valor">{valor}</div>'
+            f'<div class="orcamento-resumo-valor">{html_escape(str(valor))}</div>'
             "</div>",
             unsafe_allow_html=True,
         )
     st.divider()
 
+    filtro_status = st.segmented_control(
+        "Status de consumo",
+        options=["Todas", "Atenção / Estouradas", "Estouradas"],
+        default="Todas",
+        key="orc_filtro_status_consumo",
+        width="stretch",
+    )
+    gastos_categoria = {
+        cat: float(df_mes[df_mes["categoria"] == cat]["valor"].sum())
+        for cat in dados["categorias"]
+    }
+    icones_categoria = {
+        cat: ICONES_CATEGORIA_PADRAO.get(cat) or ICONE_CATEGORIA_FALLBACK
+        for cat in dados["categorias"]
+    }
+    icones_customizados = dados.get("icones_categorias", {})
+    if isinstance(icones_customizados, dict):
+        for cat in dados["categorias"]:
+            icone_customizado = icones_customizados.get(cat)
+            if isinstance(icone_customizado, str) and icone_customizado.strip():
+                icones_categoria[cat] = icone_customizado.strip()
+    categorias_com_limite = []
+    categorias_sem_limite = []
     for cat in dados["categorias"]:
-        c1, c2, c3 = st.columns([2, 2, 5])
-        c1.write(f"**{cat}**")
         valor_atual = valores_orcamento[cat]
-        chave_widget = f"orc_{mes_atual}_{cat}"
-        novo_valor = c2.number_input(f"Limite {cat}", min_value=0.0, step=10.0,
-                                     value=valor_atual, key=chave_widget,
-                                     label_visibility="collapsed", format="%.2f",
-                                     on_change=_salvar_meta_categoria,
-                                     args=(mes_atual, cat, chave_widget))
-        if novo_valor > 0:
-            gasto = float(df_mes[df_mes["categoria"] == cat]["valor"].sum())
-            pct = gasto / novo_valor
-            restante = novo_valor - gasto
+        if valor_atual <= 0:
+            if filtro_status == "Todas":
+                categorias_sem_limite.append(cat)
+            continue
+
+        gasto = gastos_categoria[cat]
+        pct = gasto / valor_atual
+        if filtro_status == "Atenção / Estouradas" and pct < 0.8:
+            continue
+        if filtro_status == "Estouradas" and pct <= 1.0:
+            continue
+        categorias_com_limite.append(cat)
+
+    for inicio in range(0, len(categorias_com_limite), 3):
+        linha_categorias = categorias_com_limite[inicio:inicio + 3]
+        colunas_grade = st.columns(3)
+        for coluna, cat in zip(colunas_grade, linha_categorias):
+            valor_atual = valores_orcamento[cat]
+            gasto = gastos_categoria[cat]
+            pct = gasto / valor_atual
+            restante = valor_atual - gasto
             cor_barra = (
                 "#10b981" if pct <= 0.8
                 else "#f59e0b" if pct <= 1.0
                 else "#ef4444"
+            )
+            texto_status, cor_status = (
+                ("🟢 Na meta", "#10b981") if pct <= 0.8
+                else ("🟡 Atenção", "#f59e0b") if pct <= 1.0
+                else ("🔴 Estourado", "#ef4444")
             )
             texto_restante = (
                 f"Sobrou {fmt_moeda(restante)}"
@@ -520,29 +676,71 @@ def render_orcamentos():
                 else f"Excedeu {fmt_moeda(abs(restante))}"
             )
             largura_barra = min(max(pct * 100, 0.0), 100.0)
-            c3.markdown(
-                f'<div class="orcamento-card">'
-                f'<div class="orcamento-card-titulo">{html_escape(str(cat))}</div>'
-                f'<div class="orcamento-card-detalhes">'
-                f'<span>Gasto: <strong>{fmt_moeda(gasto)}</strong></span>'
-                f'<span>Limite: <strong>{fmt_moeda(novo_valor)}</strong></span>'
-                f'<span><strong>{pct * 100:.1f}%</strong> consumido</span>'
-                f'<span>{texto_restante}</span>'
-                "</div>"
-                '<div class="orcamento-barra-fundo">'
-                f'<div class="orcamento-barra" style="width: {largura_barra:.2f}%; '
-                f'background-color: {cor_barra};"></div>'
-                "</div>"
-                "</div>",
-                unsafe_allow_html=True,
+            icone = html_escape(
+                str(icones_categoria.get(cat) or ICONE_CATEGORIA_FALLBACK)
             )
-        else:
-            c3.markdown(
-                f'<div class="orcamento-sem-limite">'
-                f'{html_escape(str(cat))} — Sem limite definido'
-                "</div>",
-                unsafe_allow_html=True,
-            )
+            categoria_html = html_escape(str(cat))
+            with coluna:
+                st.markdown(
+                    f'<div class="orcamento-card">'
+                    f'<div class="orcamento-card-titulo">'
+                    f'<span>{icone} {categoria_html}</span>'
+                    f'<span class="orcamento-card-status" style="color: {cor_status}; '
+                    f'background-color: {cor_status}22; '
+                    f'border: 1px solid {cor_status}66;">'
+                    f'{html_escape(texto_status)}</span>'
+                    "</div>"
+                    f'<div class="orcamento-card-detalhes">'
+                    f'<span>Gasto: <strong>{html_escape(fmt_moeda(gasto))}</strong></span>'
+                    f'<span>Limite: <strong>{html_escape(fmt_moeda(valor_atual))}</strong></span>'
+                    f'<span class="orcamento-card-percentual">'
+                    f'{html_escape(f"{pct * 100:.1f}%")} atingido</span>'
+                    f'<span>{html_escape(texto_restante)}</span>'
+                    "</div>"
+                    '<div class="orcamento-barra-fundo">'
+                    f'<div class="orcamento-barra" style="width: {largura_barra:.2f}%; '
+                    f'background-color: {cor_barra};"></div>'
+                    "</div>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+                chave_widget = f"orc_{mes_atual}_{cat}"
+                with st.popover("✏️ Ajustar limite"):
+                    st.number_input(
+                        f"Limite {cat}",
+                        min_value=0.0,
+                        step=10.0,
+                        value=valor_atual,
+                        format="%.2f",
+                        key=chave_widget,
+                        on_change=_salvar_meta_categoria,
+                        args=(mes_atual, cat, chave_widget),
+                    )
+                    _render_editor_icone_categoria(cat, icones_categoria[cat])
+
+    if categorias_sem_limite:
+        with st.expander("➕ Categorias sem limite definido", expanded=False):
+            for cat in categorias_sem_limite:
+                coluna_categoria, coluna_limite = st.columns([2, 3])
+                icone = html_escape(
+                    str(icones_categoria.get(cat) or ICONE_CATEGORIA_FALLBACK)
+                )
+                coluna_categoria.markdown(
+                    f"{icone} **{html_escape(str(cat))}**"
+                )
+                chave_widget = f"orc_{mes_atual}_{cat}"
+                coluna_limite.number_input(
+                    f"Limite {cat}",
+                    min_value=0.0,
+                    step=10.0,
+                    value=valores_orcamento[cat],
+                    format="%.2f",
+                    key=chave_widget,
+                    on_change=_salvar_meta_categoria,
+                    args=(mes_atual, cat, chave_widget),
+                )
+                with coluna_categoria.popover("🎨 Alterar ícone"):
+                    _render_editor_icone_categoria(cat, icones_categoria[cat])
 
     with st.expander("📚 Histórico de metas mensais", expanded=False):
         historico = []
