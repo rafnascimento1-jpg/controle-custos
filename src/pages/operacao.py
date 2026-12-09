@@ -497,6 +497,16 @@ def render_lista():
         forma_sel = st.selectbox("Forma de pagamento", ["Todas"] + FORMAS_PAGAMENTO,
                                 key="lista_forma_sel")
 
+    ordem_data = st.selectbox(
+        "Ordenar por data",
+        [
+            "Data (mais recente → mais antigo)",
+            "Data (mais antigo → mais recente)",
+        ],
+        key="lista_ordem_data",
+    )
+    ascendente = ordem_data == "Data (mais antigo → mais recente)"
+
     descricao_busca = st.text_input("🔍 Buscar na descrição",
                                     placeholder="Ex: mercado, notebook, uber...",
                                     key="filtro_descricao")
@@ -553,7 +563,7 @@ def render_lista():
     st.divider()
 
     df_normais = df_f[~df_f["eh_parcela"]].copy().sort_values(
-        "data", ascending=False, kind="stable"
+        "data", ascending=ascendente, kind="stable"
     )
     df_parcelas = df_f[df_f["eh_parcela"]].copy()
 
@@ -604,7 +614,11 @@ def render_lista():
     if not df_parcelas.empty:
         st.divider()
         st.caption("💳 Compras parceladas")
-        grupos = df_parcelas.groupby("grupo_parcela")
+        grupos = sorted(
+            df_parcelas.groupby("grupo_parcela"),
+            key=lambda item: item[1]["data"].min(),
+            reverse=not ascendente,
+        )
         for grupo_id, g in grupos:
             g = g.sort_values("parcela_atual")
             primeira = g.iloc[0]
