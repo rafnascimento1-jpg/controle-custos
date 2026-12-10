@@ -329,9 +329,110 @@ def render_acerto():
 def render_acertos_pendentes():
     dados = st.session_state.dados
     p1, p2, _, _ = obter_opcoes_membros(dados)
+    workspace_id = st.session_state["workspace_id"]
+    mes_global = st.session_state.mes_referencia_global
     cabecalho_aba("✅", "Histórico de Acertos",
                   f"Acompanhe as transferências pendentes e já realizadas entre {p1} e {p2}.")
 
+    st.divider()
+    st.markdown("### 💰 Antecipações")
+    col_quem, col_para = st.columns(2)
+    with col_quem:
+        quem_antecipou = st.selectbox(
+            "Quem antecipou?",
+            options=[p1, p2],
+            key=f"nova_antecipacao_quem_{workspace_id}",
+        )
+    para_quem = p2 if quem_antecipou == p1 else p1
+    with col_para:
+        st.text_input(
+            "Para quem",
+            value=para_quem,
+            disabled=True,
+            key=f"nova_antecipacao_para_{workspace_id}_{quem_antecipou}",
+        )
+
+    col_mes, col_data, col_valor = st.columns(3)
+    with col_mes:
+        mes_antecipacao_data = st.date_input(
+            "Mês da antecipação",
+            value=datetime.strptime(f"{mes_global}-01", "%Y-%m-%d").date(),
+            key=f"nova_antecipacao_mes_{workspace_id}",
+        )
+    with col_data:
+        data_antecipacao = st.date_input(
+            "Data",
+            value=date.today(),
+            key=f"nova_antecipacao_data_{workspace_id}",
+        )
+    with col_valor:
+        valor_antecipacao = st.number_input(
+            "Valor (R$)",
+            min_value=0.0,
+            value=0.0,
+            step=10.0,
+            format="%.2f",
+            key=f"nova_antecipacao_valor_{workspace_id}",
+        )
+    observacao_antecipacao = st.text_input(
+        "Observação (opcional)",
+        key=f"nova_antecipacao_observacao_{workspace_id}",
+    )
+    registrar_antecipacao = st.button(
+        "💾 Registrar antecipação",
+        key=f"btn_nova_antecipacao_{workspace_id}",
+    )
+
+    if registrar_antecipacao:
+        if valor_antecipacao <= 0:
+            st.warning("Informe um valor maior que zero.")
+        else:
+            antecipacoes = dados.setdefault("antecipacoes", [])
+            antecipacao = {
+                "id": str(uuid.uuid4()),
+                "mes": mes_antecipacao_data.strftime("%Y-%m"),
+                "quem_antecipou": quem_antecipou,
+                "para_quem": para_quem,
+                "valor": float(valor_antecipacao),
+                "data": data_antecipacao.strftime("%Y-%m-%d"),
+                "observacao": observacao_antecipacao,
+            }
+            antecipacoes.append(antecipacao)
+            if salvar_dados(dados):
+                st.success("Antecipação registrada!")
+                st.rerun()
+            antecipacoes.pop()
+
+    antecipacoes = dados.setdefault("antecipacoes", [])
+    if not antecipacoes:
+        st.caption("Nenhuma antecipação registrada.")
+    else:
+        for antecipacao in sorted(
+            antecipacoes, key=lambda item: item.get("data", ""), reverse=True
+        ):
+            cols = st.columns([1.0, 1.0, 1.0, 1.5, 0.8])
+            cols[0].write(f"**{antecipacao['mes']}**")
+            cols[1].write(
+                f"{antecipacao['quem_antecipou']} → {antecipacao['para_quem']}"
+            )
+            cols[2].write(f"**{fmt_moeda(antecipacao['valor'])}**")
+            cols[3].caption(
+                f"{antecipacao['data']} | "
+                f"{antecipacao.get('observacao', '') or '—'}"
+            )
+            if cols[4].button(
+                "🗑️", key=f"del_antecipacao_{antecipacao['id']}"
+            ):
+                antecipacoes_anteriores = antecipacoes
+                dados["antecipacoes"] = [
+                    item for item in antecipacoes
+                    if item["id"] != antecipacao["id"]
+                ]
+                if salvar_dados(dados):
+                    st.rerun()
+                dados["antecipacoes"] = antecipacoes_anteriores
+
+    st.divider()
     if not dados["acertos"]:
         st.info("Nenhum acerto registrado ainda.")
         return
