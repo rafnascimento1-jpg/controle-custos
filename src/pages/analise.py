@@ -140,8 +140,88 @@ def render_acerto():
 
     st.divider()
     st.subheader("💸 Resultado do acerto")
-    saldo_p1 = res["saldo"][p1]
-    saldo_p2 = res["saldo"][p2]
+    saldo_p1_bruto = float(res["saldo"][p1])
+    saldo_p2_bruto = float(res["saldo"][p2])
+    chave_periodo_antecipacao = (
+        f"{periodo_acerto}_{mes_acerto_especifico or mes_global}"
+    )
+    quem_antecipou_padrao = p2 if saldo_p1_bruto > 0.009 else p1
+    antecipacoes_salvas = dados.get("antecipacoes_acerto", {})
+    registro_antecipacao_salvo = (
+        antecipacoes_salvas.get(chave_periodo_antecipacao)
+        if isinstance(antecipacoes_salvas, dict)
+        else None
+    )
+    quem_antecipou_salvo = (
+        registro_antecipacao_salvo.get("quem", quem_antecipou_padrao)
+        if isinstance(registro_antecipacao_salvo, dict)
+        else quem_antecipou_padrao
+    )
+    if quem_antecipou_salvo not in (p1, p2):
+        quem_antecipou_salvo = quem_antecipou_padrao
+    valor_antecipado_salvo = (
+        float(registro_antecipacao_salvo.get("valor", 0.0))
+        if isinstance(registro_antecipacao_salvo, dict)
+        else 0.0
+    )
+    col_quem_antecipou, col_valor_antecipado = st.columns(2)
+    with col_quem_antecipou:
+        quem_antecipou = st.selectbox(
+            "Quem antecipou?",
+            options=[p1, p2],
+            index=[p1, p2].index(quem_antecipou_salvo),
+            key=f"quem_antecipou_acerto_{chave_periodo_antecipacao}",
+        )
+    with col_valor_antecipado:
+        valor_antecipado = st.number_input(
+            "Valor já antecipado (R$)",
+            min_value=0.0,
+            value=valor_antecipado_salvo,
+            step=10.0,
+            format="%.2f",
+            key=f"valor_antecipado_acerto_{chave_periodo_antecipacao}",
+        )
+    valor_antecipado = float(valor_antecipado)
+
+    if (
+        quem_antecipou != quem_antecipou_salvo
+        or valor_antecipado != valor_antecipado_salvo
+    ):
+        havia_antecipacoes = isinstance(
+            dados.get("antecipacoes_acerto"), dict
+        )
+        if not havia_antecipacoes:
+            dados["antecipacoes_acerto"] = {}
+        antecipacoes_acerto = dados.setdefault("antecipacoes_acerto", {})
+        registro_anterior = antecipacoes_acerto.get(chave_periodo_antecipacao)
+        antecipacoes_acerto[chave_periodo_antecipacao] = {
+            "quem": quem_antecipou,
+            "valor": valor_antecipado,
+        }
+        if not salvar_dados(dados):
+            if registro_anterior is None:
+                antecipacoes_acerto.pop(chave_periodo_antecipacao, None)
+            else:
+                antecipacoes_acerto[chave_periodo_antecipacao] = registro_anterior
+            if not havia_antecipacoes:
+                dados.pop("antecipacoes_acerto", None)
+
+    saldo_p1 = saldo_p1_bruto
+    saldo_p2 = saldo_p2_bruto
+
+    if valor_antecipado > 0:
+        if quem_antecipou == p1:
+            saldo_p1 = saldo_p1_bruto + valor_antecipado
+            saldo_p2 = saldo_p2_bruto - valor_antecipado
+        else:
+            saldo_p1 = saldo_p1_bruto - valor_antecipado
+            saldo_p2 = saldo_p2_bruto + valor_antecipado
+
+    if valor_antecipado > 0:
+        st.caption(
+            f"{quem_antecipou} antecipou {fmt_moeda(valor_antecipado)}; "
+            "valor abatido do acerto."
+        )
 
     col_p1, col_p2 = st.columns(2)
     with col_p1:
@@ -172,6 +252,15 @@ def render_acerto():
                                       else hoje.strftime("%Y-%m")))
             obs = st.text_input("Observação (opcional)", key="obs_acerto")
             if st.button("✅ Registrar acerto como Pendente", key="btn_reg_acerto"):
+                observacao = obs
+                if valor_antecipado > 0:
+                    antecipacao_obs = (
+                        f"Antecipação feita por {quem_antecipou}: "
+                        f"{fmt_moeda(valor_antecipado)}"
+                    )
+                    observacao = (
+                        f"{obs} | {antecipacao_obs}" if obs else antecipacao_obs
+                    )
                 dados["acertos"].append({
                     "id": str(uuid.uuid4()),
                     "mes": mes_acerto_label,
@@ -181,7 +270,7 @@ def render_acerto():
                     "status": "Pendente",
                     "data_registro": datetime.now().strftime("%Y-%m-%d"),
                     "data_pagamento": None,
-                    "observacao": obs,
+                    "observacao": observacao,
                 })
                 if salvar_dados(dados):
                     st.success("Acerto registrado no histórico!")
