@@ -54,6 +54,7 @@ def _dados_iniciais():
         ],
         "orcamentos": {},
         "acertos": [],
+        "antecipacoes": [],
         "rendas": {},
         "dividas": [],
         "financiamentos": [],

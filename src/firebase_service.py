@@ -118,6 +118,7 @@ def dados_iniciais():
         "orcamentos": {},
         "icones_categorias": {},
         "acertos": [],
+        "antecipacoes": [],
         "rendas": {},
         "dividas": [],
         "financiamentos": [],
@@ -152,6 +153,7 @@ def carregar_dados():
     if not isinstance(dados.get("icones_categorias"), dict):
         dados["icones_categorias"] = {}
     dados.setdefault("acertos", [])
+    dados.setdefault("antecipacoes", [])
     dados.setdefault("rendas", {})
     dados.setdefault("dividas", [])
     dados.setdefault("financiamentos", [])

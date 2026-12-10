@@ -387,6 +387,7 @@ def render_acertos_pendentes():
         if valor_antecipacao <= 0:
             st.warning("Informe um valor maior que zero.")
         else:
+            antecipacoes_existiam = "antecipacoes" in dados
             antecipacoes = dados.setdefault("antecipacoes", [])
             antecipacao = {
                 "id": str(uuid.uuid4()),
@@ -401,7 +402,11 @@ def render_acertos_pendentes():
             if salvar_dados(dados):
                 st.success("Antecipação registrada!")
                 st.rerun()
-            antecipacoes.pop()
+            else:
+                antecipacoes.pop()
+                if not antecipacoes_existiam:
+                    dados.pop("antecipacoes", None)
+                st.error("A antecipação não foi registrada na nuvem.")
 
     antecipacoes = dados.setdefault("antecipacoes", [])
     if not antecipacoes:
@@ -430,7 +435,9 @@ def render_acertos_pendentes():
                 ]
                 if salvar_dados(dados):
                     st.rerun()
-                dados["antecipacoes"] = antecipacoes_anteriores
+                else:
+                    dados["antecipacoes"] = antecipacoes_anteriores
+                    st.error("A antecipação não foi excluída da nuvem.")
 
     st.divider()
     if not dados["acertos"]:
