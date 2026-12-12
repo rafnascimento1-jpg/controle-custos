@@ -2,6 +2,7 @@ import unittest
 from datetime import date
 
 from src.recurrence_service import (
+    MAX_MESES_FUTUROS,
     ajustar_valor_recorrencia,
     cancelar_recorrencia,
     criar_recorrencia,
@@ -75,6 +76,22 @@ class RecurrenceServiceTests(unittest.TestCase):
         )
         self.assertTrue(sincronizar_recorrencias(self.data, "2026-04"))
         self.assertEqual(len(self.data["lancamentos"]), 4)
+
+    def test_sync_rejects_month_beyond_future_horizon_without_partial_changes(self):
+        mes_atual = date.today().replace(day=1)
+        inicio = mes_atual.strftime("%Y-%m")
+        limite = somar_meses(mes_atual, MAX_MESES_FUTUROS).strftime("%Y-%m")
+        alem_do_limite = somar_meses(
+            mes_atual, MAX_MESES_FUTUROS + 1
+        ).strftime("%Y-%m")
+        self._create(quantity=None, start=inicio)
+
+        self.assertTrue(sincronizar_recorrencias(self.data, limite))
+        total_no_limite = len(self.data["lancamentos"])
+        with self.assertRaisesRegex(ValueError, "meses no futuro"):
+            sincronizar_recorrencias(self.data, alem_do_limite)
+
+        self.assertEqual(len(self.data["lancamentos"]), total_no_limite)
 
     def test_pause_resume_and_cancel_only_remove_future_occurrences(self):
         atual = date.today().replace(day=1)
