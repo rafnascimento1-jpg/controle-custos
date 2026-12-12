@@ -412,6 +412,25 @@ def render_importar():
     dados = st.session_state.dados
     p1, p2, opcao_conjunta, _ = obter_opcoes_membros(dados)
     opcoes_pagadores = [p1, p2]
+    resultado_importacao = st.session_state.pop("resultado_importacao", None)
+    if resultado_importacao:
+        st.success(
+            f"✅ {resultado_importacao['importados']} lançamentos importados. "
+            f"{resultado_importacao['erros']} linha(s) com erro."
+        )
+        if resultado_importacao["detalhes"]:
+            with st.expander("Detalhes das linhas com erro"):
+                for detalhe in resultado_importacao["detalhes"]:
+                    st.text(detalhe)
+                if resultado_importacao["erros"] > len(
+                    resultado_importacao["detalhes"]
+                ):
+                    st.caption(
+                        f"Exibindo os primeiros "
+                        f"{len(resultado_importacao['detalhes'])} de "
+                        f"{resultado_importacao['erros']} erros."
+                    )
+
     cabecalho_aba("⚙️", "Importar Excel",
                   "Importe a aba 'Lançamentos_Gastos_Cartão' do Excel. "
                   "Linhas com 'Número de Parcelas' > 1 viram compras parceladas.")
@@ -453,26 +472,35 @@ def render_importar():
         if st.button("🚀 Importar", type="primary", key="btn_importar"):
             importados = 0
             erros = 0
+            erros_detalhados = []
 
-            for _, row in df_imp.iterrows():
+            def registrar_erro(linha, motivo):
+                nonlocal erros
+                erros += 1
+                if len(erros_detalhados) < 100:
+                    erros_detalhados.append(f"Linha {linha}: {motivo}")
+
+            for linha_excel, (_, row) in enumerate(df_imp.iterrows(), start=2):
                 try:
                     data_raw = row[col_data]
                     if pd.isna(data_raw):
+                        registrar_erro(linha_excel, "data vazia")
                         continue
-                    if isinstance(data_raw, str):
-                        try:
-                            data_lanc = pd.to_datetime(data_raw).date()
-                        except Exception:
-                            continue
-                    else:
-                        data_lanc = pd.to_datetime(data_raw).date()
+                    try:
+                        data_convertida = pd.to_datetime(data_raw, errors="raise")
+                        if pd.isna(data_convertida):
+                            raise ValueError("data vazia")
+                        data_lanc = data_convertida.date()
+                    except (TypeError, ValueError, OverflowError) as erro:
+                        registrar_erro(linha_excel, f"data inválida ({erro})")
+                        continue
 
                     valor = row[col_valor]
                     if pd.isna(valor) or not isinstance(valor, (int, float)):
                         try:
                             valor = float(str(valor).replace("=", "").split("*")[0])
-                        except Exception:
-                            erros += 1
+                        except (TypeError, ValueError, OverflowError) as erro:
+                            registrar_erro(linha_excel, f"valor inválido ({erro})")
                             continue
                     valor = float(valor)
                     if valor <= 0:
@@ -531,12 +559,16 @@ def render_importar():
                             "antecipado": False, "antecipado_por": None,
                         })
                         importados += 1
-                except Exception:
-                    erros += 1
+                except Exception as erro:
+                    registrar_erro(linha_excel, str(erro) or type(erro).__name__)
                     continue
 
             if salvar_dados(dados):
-                st.success(f"✅ {importados} lançamentos importados. {erros} erros ignorados.")
+                st.session_state["resultado_importacao"] = {
+                    "importados": importados,
+                    "erros": erros,
+                    "detalhes": erros_detalhados,
+                }
                 st.rerun()
     except Exception as e:
         st.error(f"Erro ao ler arquivo: {e}")

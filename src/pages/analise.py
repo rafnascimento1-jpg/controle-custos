@@ -12,7 +12,7 @@ from src.finance_engine import (
 )
 from src.firebase_service import salvar_dados
 from src.utils import (
-    cabecalho_aba, fmt_moeda, get_renda, lancamentos_df, mes_ref_de,
+    cabecalho_aba, fmt_moeda, get_renda, lancamentos_df,
     obter_meta_mes, salvar_meta_mensal, somar_meses,
 )
 
@@ -97,8 +97,7 @@ def render_acerto():
     mes_acerto_especifico = None
     if periodo_acerto == "Mês específico":
         meses_ac = sorted(set(
-            df["data"].apply(lambda d: d.strftime("%Y-%m")).tolist() +
-            df["mes_referencia"].dropna().tolist() +
+            df.loc[df["mes_referencia"].ne(""), "mes_referencia"].tolist() +
             [mes_global]
         ), reverse=True)
         mes_acerto_especifico = st.selectbox("Escolha o mês", options=meses_ac,
@@ -107,20 +106,21 @@ def render_acerto():
 
     def filtrar_acerto(d):
         if periodo_acerto == "Próximo mês":
-            return d[d.apply(lambda r: mes_ref_de(r) == mes_global, axis=1)]
+            return d[d["mes_referencia"].eq(mes_global)]
         if periodo_acerto == "Este mês":
-            return d[d.apply(lambda r: mes_ref_de(r) == hoje.strftime("%Y-%m"), axis=1)]
+            return d[d["mes_referencia"].eq(hoje.strftime("%Y-%m"))]
         if periodo_acerto == "Mês passado":
             primeiro = hoje.replace(day=1)
             ultimo_mes = primeiro - timedelta(days=1)
-            return d[d.apply(lambda r: mes_ref_de(r) == ultimo_mes.strftime("%Y-%m"), axis=1)]
+            return d[d["mes_referencia"].eq(ultimo_mes.strftime("%Y-%m"))]
         if periodo_acerto == "Mês específico" and mes_acerto_especifico:
-            return d[d.apply(lambda r: mes_ref_de(r) == mes_acerto_especifico, axis=1)]
+            return d[d["mes_referencia"].eq(mes_acerto_especifico)]
         if periodo_acerto == "Últimos 3 meses":
-            return d[d.apply(lambda r: mes_ref_de(r) >=
-                             somar_meses(hoje, -3).strftime("%Y-%m"), axis=1)]
+            return d[d["mes_referencia"].ge(
+                somar_meses(hoje, -3).strftime("%Y-%m")
+            )]
         if periodo_acerto == "Este ano":
-            return d[d.apply(lambda r: mes_ref_de(r).startswith(str(hoje.year)), axis=1)]
+            return d[d["mes_referencia"].str.startswith(str(hoje.year))]
         return d
 
     df_ac = filtrar_acerto(df)
@@ -526,8 +526,7 @@ def render_relatorios():
 
     if periodo == "Mês específico":
         meses_com_dados = sorted(set(
-            df["data"].apply(lambda d: d.strftime("%Y-%m")).tolist() +
-            df["mes_referencia"].dropna().tolist() +
+            df.loc[df["mes_referencia"].ne(""), "mes_referencia"].tolist() +
             [hoje.strftime("%Y-%m"), mes_global]
         ), reverse=True)
         index_padrao = meses_com_dados.index(mes_global) if mes_global in meses_com_dados else 0
@@ -547,27 +546,32 @@ def render_relatorios():
 
     def filtrar(d):
         if periodo == "Próximo mês":
-            return d[d.apply(lambda r: mes_ref_de(r) == mes_global, axis=1)]
+            return d[d["mes_referencia"].eq(mes_global)]
         if periodo == "Este mês":
-            return d[d.apply(lambda r: mes_ref_de(r) == hoje.strftime("%Y-%m"), axis=1)]
+            return d[d["mes_referencia"].eq(hoje.strftime("%Y-%m"))]
         if periodo == "Mês passado":
             primeiro = hoje.replace(day=1)
             ultimo_mes = primeiro - timedelta(days=1)
-            return d[d.apply(lambda r: mes_ref_de(r) == ultimo_mes.strftime("%Y-%m"), axis=1)]
+            return d[d["mes_referencia"].eq(ultimo_mes.strftime("%Y-%m"))]
         if periodo == "Mês específico" and mes_especifico:
-            return d[d.apply(lambda r: mes_ref_de(r) == mes_especifico, axis=1)]
+            return d[d["mes_referencia"].eq(mes_especifico)]
         if periodo == "Intervalo personalizado" and data_ini and data_fim:
             ini_str = data_ini.strftime("%Y-%m")
             fim_str = data_fim.strftime("%Y-%m")
-            return d[d.apply(lambda r: ini_str <= mes_ref_de(r) <= fim_str, axis=1)]
+            return d[
+                d["mes_referencia"].ge(ini_str)
+                & d["mes_referencia"].le(fim_str)
+            ]
         if periodo == "Últimos 3 meses":
-            return d[d.apply(lambda r: mes_ref_de(r) >=
-                             somar_meses(hoje, -3).strftime("%Y-%m"), axis=1)]
+            return d[d["mes_referencia"].ge(
+                somar_meses(hoje, -3).strftime("%Y-%m")
+            )]
         if periodo == "Últimos 6 meses":
-            return d[d.apply(lambda r: mes_ref_de(r) >=
-                             somar_meses(hoje, -6).strftime("%Y-%m"), axis=1)]
+            return d[d["mes_referencia"].ge(
+                somar_meses(hoje, -6).strftime("%Y-%m")
+            )]
         if periodo == "Este ano":
-            return d[d.apply(lambda r: mes_ref_de(r).startswith(str(hoje.year)), axis=1)]
+            return d[d["mes_referencia"].str.startswith(str(hoje.year))]
         return d
 
     df_f = filtrar(df)
@@ -580,7 +584,9 @@ def render_relatorios():
     rec = df_f[df_f["tipo"] == "receita"]["valor"].sum()
 
     # 💰 Renda: soma todos os meses de referência presentes no filtro
-    meses_no_filtro = set(df_f.apply(mes_ref_de, axis=1).dropna().unique())
+    meses_no_filtro = set(
+        df_f.loc[df_f["mes_referencia"].ne(""), "mes_referencia"].unique()
+    )
     if not meses_no_filtro:
         # fallback: usa o mês global quando o filtro está vazio
         meses_no_filtro = {st.session_state.mes_referencia_global}
@@ -751,7 +757,7 @@ def render_relatorios():
     st.subheader("📅 Evolução mensal por pessoa")
     df_desp2 = df_f[df_f["tipo"] == "despesa"].copy()
     if not df_desp2.empty:
-        df_desp2["mes"] = df_desp2.apply(mes_ref_de, axis=1)
+        df_desp2["mes"] = df_desp2["mes_referencia"]
         agg_mes_pessoa = df_desp2.groupby(["mes", "pessoa"])["valor"].sum().reset_index()
         fig = px.bar(agg_mes_pessoa, x="mes", y="valor", color="pessoa",
                      barmode="group",
@@ -797,7 +803,7 @@ def render_relatorios():
 
         # Despesas por mês
         df_f2 = df_f.copy()
-        df_f2["mes"] = df_f2.apply(mes_ref_de, axis=1)
+        df_f2["mes"] = df_f2["mes_referencia"]
         agrup_desp = (df_f2[df_f2["tipo"] == "despesa"]
                       .groupby("mes")["valor"].sum()
                       .reset_index()
@@ -862,7 +868,7 @@ def render_relatorios():
     # 2. Filtra as despesas contidas nessa janela de 13 meses
     df_g = df[
         (df["tipo"] == "despesa") & 
-        (df.apply(lambda r: mes_ref_de(r) in meses_janela, axis=1))
+        (df["mes_referencia"].isin(meses_janela))
     ].copy()
 
     # Aplica os filtros laterais de Pessoa e Classificação se ativos
@@ -875,7 +881,7 @@ def render_relatorios():
     if df_g.empty:
         agg_mes = pd.DataFrame({"mes": meses_janela, "valor": 0.0})
     else:
-        df_g["mes"] = df_g.apply(mes_ref_de, axis=1)
+        df_g["mes"] = df_g["mes_referencia"]
         agg_mes = df_g.groupby("mes")["valor"].sum().reset_index()
         agg_mes = (
             agg_mes.set_index("mes")

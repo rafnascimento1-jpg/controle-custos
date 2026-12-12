@@ -6,6 +6,8 @@ from typing import Any
 
 from src.utils import somar_meses
 
+MAX_MESES_FUTUROS = 120
+
 
 def _mes_data(mes_ref: str) -> date:
     if not isinstance(mes_ref, str):
@@ -426,6 +428,32 @@ def _mes_lancamento(lancamento: Mapping[str, Any]) -> str:
     return ""
 
 
+def _chave_cobranca(lancamento: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (
+        _mes_lancamento(lancamento),
+        lancamento.get("tipo"),
+        str(lancamento.get("descricao") or "—").strip().casefold(),
+        lancamento.get("categoria"),
+        lancamento.get("forma_pagamento"),
+        lancamento.get("pessoa"),
+        lancamento.get("pagador", lancamento.get("pessoa")),
+    )
+
+
+def _chave_cobranca_recorrencia(
+    recorrencia: Mapping[str, Any], mes_ref: str
+) -> tuple[Any, ...]:
+    return (
+        mes_ref,
+        "despesa",
+        str(recorrencia["descricao"]).strip().casefold(),
+        recorrencia["categoria"],
+        recorrencia["forma_pagamento"],
+        recorrencia["pessoa"],
+        recorrencia.get("pagador", recorrencia.get("pessoa")),
+    )
+
+
 def _mes_ativo(recorrencia: Mapping[str, Any], mes_ref: str) -> bool:
     mes_inicio = recorrencia["mes_inicio"]
     if mes_ref < mes_inicio:
@@ -484,28 +512,21 @@ def _meses_a_gerar(
     return meses
 
 
-def _mesma_cobranca(
-    lancamento: Mapping[str, Any],
-    recorrencia: Mapping[str, Any],
-    mes_ref: str,
-) -> bool:
-    return (
-        _mes_lancamento(lancamento) == mes_ref
-        and lancamento.get("tipo") == "despesa"
-        and str(lancamento.get("descricao") or "—").strip().casefold()
-        == str(recorrencia["descricao"]).strip().casefold()
-        and lancamento.get("categoria") == recorrencia["categoria"]
-        and lancamento.get("forma_pagamento") == recorrencia["forma_pagamento"]
-        and lancamento.get("pessoa") == recorrencia["pessoa"]
-        and lancamento.get("pagador", lancamento.get("pessoa"))
-        == recorrencia.get("pagador", recorrencia.get("pessoa"))
-    )
-
-
 def sincronizar_recorrencias(
     dados: dict[str, Any], mes_alvo: str
 ) -> bool:
-    _mes_data(mes_alvo)
+    mes_alvo_data = _mes_data(mes_alvo)
+    mes_atual_data = date.today().replace(day=1)
+    mes_limite_futuro = somar_meses(
+        mes_atual_data, MAX_MESES_FUTUROS
+    )
+    if mes_alvo_data > mes_limite_futuro:
+        raise ValueError(
+            "O mês escolhido ultrapassa o limite de "
+            f"{MAX_MESES_FUTUROS} meses no futuro "
+            f"({mes_limite_futuro.strftime('%Y-%m')})."
+        )
+
     recorrencias = dados.get("recorrencias", [])
     lancamentos = dados.setdefault("lancamentos", [])
     if not isinstance(recorrencias, list) or not isinstance(lancamentos, list):
@@ -514,6 +535,7 @@ def sincronizar_recorrencias(
     mes_atual = date.today().strftime("%Y-%m")
     ocorrencias_esperadas = {}
     ids_recorrencias = set()
+    recorrencias_por_id = {}
     for recorrencia in recorrencias:
         if not isinstance(recorrencia, Mapping):
             raise ValueError("Há uma recorrência em formato inválido.")
@@ -523,6 +545,7 @@ def sincronizar_recorrencias(
         if recorrencia_id in ids_recorrencias:
             raise ValueError("Há recorrências com identificadores duplicados.")
         ids_recorrencias.add(recorrencia_id)
+        recorrencias_por_id[recorrencia_id] = recorrencia
         _mes_data(recorrencia.get("mes_inicio"))
         for mes_ref in _meses_a_gerar(recorrencia, mes_alvo):
             if _mes_ativo(recorrencia, mes_ref):
@@ -542,13 +565,7 @@ def sincronizar_recorrencias(
 
         mes_ref = _mes_lancamento(lancamento)
         chave = (recorrencia_id, mes_ref)
-        recorrencia = next(
-            (
-                item for item in recorrencias
-                if item.get("id") == recorrencia_id
-            ),
-            None,
-        )
+        recorrencia = recorrencias_por_id.get(recorrencia_id)
         if recorrencia is None:
             lancamentos_restantes.append(lancamento)
             continue
@@ -586,18 +603,21 @@ def sincronizar_recorrencias(
                 alterado = True
         lancamentos_restantes.append(lancamento)
 
+    lancamentos_por_cobranca = {}
+    for lancamento in lancamentos_restantes:
+        lancamentos_por_cobranca.setdefault(
+            _chave_cobranca(lancamento), lancamento
+        )
+
     for (recorrencia_id, mes_ref), (recorrencia, valor) in (
         ocorrencias_esperadas.items()
     ):
         if (recorrencia_id, mes_ref) in ocorrencias_existentes:
             continue
-        lancamento_existente = next(
-            (
-                lancamento for lancamento in lancamentos_restantes
-                if _mesma_cobranca(lancamento, recorrencia, mes_ref)
-            ),
-            None,
+        chave_cobranca = _chave_cobranca_recorrencia(
+            recorrencia, mes_ref
         )
+        lancamento_existente = lancamentos_por_cobranca.get(chave_cobranca)
         if lancamento_existente:
             if (
                 not lancamento_existente.get("recorrencia_id")
@@ -618,26 +638,27 @@ def sincronizar_recorrencias(
                 alterado = True
             continue
 
-        lancamentos_restantes.append(
-            {
-                "id": str(uuid.uuid4()),
-                "data": f"{mes_ref}-01",
-                "tipo": "despesa",
-                "valor": valor,
-                "categoria": recorrencia["categoria"],
-                "classificacao": recorrencia["classificacao"],
-                "descricao": recorrencia["descricao"],
-                "forma_pagamento": recorrencia["forma_pagamento"],
-                "pessoa": recorrencia["pessoa"],
-                "pagador": recorrencia["pagador"],
-                "eh_parcela": False,
-                "eh_recorrencia": True,
-                "recorrencia_id": recorrencia_id,
-                "mes_referencia": mes_ref,
-                "antecipado": False,
-                "antecipado_por": None,
-            }
-        )
+        lancamento_novo = {
+            "id": str(uuid.uuid4()),
+            "data": f"{mes_ref}-01",
+            "tipo": "despesa",
+            "valor": valor,
+            "categoria": recorrencia["categoria"],
+            "classificacao": recorrencia["classificacao"],
+            "descricao": recorrencia["descricao"],
+            "forma_pagamento": recorrencia["forma_pagamento"],
+            "pessoa": recorrencia["pessoa"],
+            "pagador": recorrencia["pagador"],
+            "eh_parcela": False,
+            "eh_recorrencia": True,
+            "recorrencia_id": recorrencia_id,
+            "mes_referencia": mes_ref,
+            "antecipado": False,
+            "antecipado_por": None,
+        }
+        lancamentos_restantes.append(lancamento_novo)
+        lancamentos_por_cobranca[chave_cobranca] = lancamento_novo
+        ocorrencias_existentes[(recorrencia_id, mes_ref)] = lancamento_novo
         alterado = True
 
     if alterado:

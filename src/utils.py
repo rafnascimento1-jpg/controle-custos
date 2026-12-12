@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import escape as html_escape
 
 import pandas as pd
@@ -60,10 +60,14 @@ def lancamentos_df(dados):
     df["valor"] = df["valor"].astype(float)
     df["pessoa"] = df.get("pessoa", "Não informado").fillna("Não informado")
     df["eh_parcela"] = df.get("eh_parcela", False).fillna(False).astype(bool)
-    mes_referencia_padrao = df["data"].apply(
-        lambda d: d.strftime("%Y-%m") if pd.notna(d) else ""
+    mes_referencia_padrao = df["data"].dt.strftime("%Y-%m")
+    df["mes_referencia"] = (
+        df["mes_referencia"].astype("string")
+        .replace("", pd.NA)
+        .fillna(mes_referencia_padrao)
+        .fillna("")
+        .astype(str)
     )
-    df["mes_referencia"] = df["mes_referencia"].fillna(mes_referencia_padrao)
     df["pagador"] = df.get("pagador", df["pessoa"]).fillna(df["pessoa"])
     df["classificacao"] = df.get("classificacao", "Essencial").fillna("Essencial")
     df["antecipado"] = df.get("antecipado", False).fillna(False).astype(bool)
@@ -82,6 +86,33 @@ def mes_ref_de(row):
         return row["mes_referencia"]
     d = row.get("data")
     return d.strftime("%Y-%m") if d else ""
+
+
+def classificar_contrato(contrato, hoje=None):
+    if not isinstance(contrato, dict):
+        return "invalido"
+    vencimento = contrato.get("vencimento")
+    if not isinstance(vencimento, str) or not vencimento.strip():
+        return "invalido"
+    try:
+        data_vencimento = date.fromisoformat(vencimento)
+        antecedencia = int(contrato.get("antecedencia_dias", 30))
+    except (TypeError, ValueError, OverflowError):
+        return "invalido"
+
+    hoje = hoje or date.today()
+    if data_vencimento < hoje:
+        return "vencido"
+
+    dias_para_renegociar = (
+        data_vencimento - timedelta(days=antecedencia) - hoje
+    ).days
+    if dias_para_renegociar <= 0:
+        return "renegociar_agora"
+    if dias_para_renegociar <= 15:
+        return "proximo"
+    return "em_dia"
+
 
 def get_renda(dados, mes, pessoa):
     return float(dados["rendas"].get(mes, {}).get(pessoa, 0.0))

@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+from datetime import date
 
 import firebase_admin
 import requests
@@ -22,6 +23,23 @@ if not firebase_admin._apps:
 
 db = firestore.client()
 FIREBASE_WEB_API_KEY = st.secrets.get("FIREBASE_WEB_API_KEY", "")
+
+
+class ConflitoVersaoWorkspace(Exception):
+    pass
+
+
+def _chave_versao_workspace(workspace_id):
+    return f"_workspace_version:{workspace_id}"
+
+
+def _versao_documento_workspace(documento):
+    versao = documento.get("_version", 0)
+    if isinstance(versao, bool) or not isinstance(versao, int) or versao < 0:
+        raise ValueError("A versão salva do workspace é inválida.")
+    return versao
+
+
 def autenticar_usuario(email, senha, operacao):
     if not FIREBASE_WEB_API_KEY:
         st.error("Configure FIREBASE_WEB_API_KEY nos secrets da aplicação.")
@@ -107,6 +125,57 @@ def obter_workspace_usuario(user_uid):
 
     return workspace_id
 
+
+def validar_acesso_workspace(user_uid, workspace_id):
+    if not isinstance(user_uid, str) or not user_uid.strip():
+        raise PermissionError("O usuário não está autenticado.")
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise PermissionError("O workspace solicitado é inválido.")
+
+    snapshot = db.collection("usuarios").document(user_uid).get()
+    perfil = snapshot.to_dict() if snapshot.exists else {}
+    if not perfil or perfil.get("workspace_id") != workspace_id:
+        raise PermissionError(
+            "Sua conta não possui vínculo autorizado com este workspace."
+        )
+
+
+def conectar_workspace_usuario(user_uid, workspace_id):
+    if not isinstance(user_uid, str) or not user_uid.strip():
+        raise ValueError("Não foi possível identificar o usuário atual.")
+    workspace_id = workspace_id.strip() if isinstance(workspace_id, str) else ""
+    if not workspace_id or "/" in workspace_id:
+        raise ValueError("Informe um código de workspace válido.")
+
+    vinculos = (
+        db.collection("usuarios")
+        .where("workspace_id", "==", workspace_id)
+        .limit(1)
+        .get()
+    )
+    if not vinculos:
+        raise ValueError(
+            "Não encontramos um workspace registrado com esse código."
+        )
+
+    db.collection("usuarios").document(user_uid).set(
+        {"workspace_id": workspace_id}, merge=True
+    )
+    validar_acesso_workspace(user_uid, workspace_id)
+    return workspace_id
+
+
+def restaurar_workspace_usuario(user_uid):
+    if not isinstance(user_uid, str) or not user_uid.strip():
+        raise ValueError("Não foi possível identificar o usuário atual.")
+    workspace_id = f"ws_{user_uid[:8]}"
+    db.collection("usuarios").document(user_uid).set(
+        {"workspace_id": workspace_id}, merge=True
+    )
+    validar_acesso_workspace(user_uid, workspace_id)
+    return workspace_id
+
+
 def dados_iniciais():
     return {
         "lancamentos": [],
@@ -138,12 +207,56 @@ def dados_iniciais():
         },
     }
 
-def carregar_dados():
-    referencia = db.collection("workspaces").document(
-        st.session_state["workspace_id"]
-    )
+
+def avisos_dados_legados(dados):
+    contratos = dados.get("contratos", [])
+    if not isinstance(contratos, list):
+        return [
+            "A lista de contratos está em formato inválido; "
+            "revise os dados do workspace."
+        ]
+
+    registros_invalidos = []
+    for indice, contrato in enumerate(contratos, start=1):
+        vencimento = contrato.get("vencimento") if isinstance(contrato, dict) else None
+        try:
+            if not isinstance(vencimento, str) or not vencimento.strip():
+                raise ValueError
+            date.fromisoformat(vencimento)
+            if isinstance(contrato, dict):
+                int(contrato.get("antecedencia_dias", 30))
+        except (TypeError, ValueError, OverflowError):
+            nome = (
+                contrato.get("empresa")
+                if isinstance(contrato, dict)
+                else None
+            ) or f"registro {indice}"
+            registros_invalidos.append(str(nome))
+
+    if not registros_invalidos:
+        return []
+
+    exemplos = ", ".join(registros_invalidos[:5])
+    if len(registros_invalidos) > 5:
+        exemplos += ", ..."
+    return [
+        f"{len(registros_invalidos)} contrato(s) têm vencimento inválido "
+        f"ou dados incompletos ({exemplos}). Revise-os na página Contratos."
+    ]
+
+
+def carregar_dados(user_uid=None):
+    if user_uid is None:
+        usuario = st.session_state.get("user", {})
+        user_uid = usuario.get("uid") if isinstance(usuario, dict) else None
+    workspace_id = st.session_state["workspace_id"]
+    validar_acesso_workspace(user_uid, workspace_id)
+    referencia = db.collection("workspaces").document(workspace_id)
     snapshot = referencia.get()
     dados_raw = snapshot.to_dict() if snapshot.exists else None
+    versao = _versao_documento_workspace(dados_raw or {})
+    if dados_raw is not None:
+        dados_raw.pop("_version", None)
     dados = descriptografar_dados(dados_raw)
     membros_ausentes = "membros" not in dados
     dados.setdefault("lancamentos", [])
@@ -219,15 +332,47 @@ def carregar_dados():
         l.setdefault("classificacao", "Essencial")
         l.setdefault("antecipado", False)
         l.setdefault("antecipado_por", None)
+    st.session_state[_chave_versao_workspace(workspace_id)] = versao
     return dados
 
 def salvar_dados(dados):
+    workspace_id = st.session_state["workspace_id"]
+    chave_versao = _chave_versao_workspace(workspace_id)
+    versao_esperada = st.session_state.get(chave_versao)
+    if versao_esperada is None:
+        st.error(
+            "Não foi possível confirmar a versão dos dados. "
+            "Recarregue o workspace antes de salvar."
+        )
+        return False
+
     try:
         conteudo_criptografado = criptografar_dados(dados)
-        db.collection("workspaces").document(
-            st.session_state["workspace_id"]
-        ).set({"payload": conteudo_criptografado})
+        referencia = db.collection("workspaces").document(workspace_id)
+
+        @firestore.transactional
+        def salvar_com_versao(transaction):
+            snapshot = referencia.get(transaction=transaction)
+            documento = snapshot.to_dict() if snapshot.exists else {}
+            versao_atual = _versao_documento_workspace(documento)
+            if versao_atual != versao_esperada:
+                raise ConflitoVersaoWorkspace
+            nova_versao = versao_atual + 1
+            transaction.set(
+                referencia,
+                {"payload": conteudo_criptografado, "_version": nova_versao},
+            )
+            return nova_versao
+
+        nova_versao = salvar_com_versao(db.transaction())
+        st.session_state[chave_versao] = nova_versao
         return True
+    except ConflitoVersaoWorkspace:
+        st.error(
+            "Este workspace foi alterado em outra sessão. "
+            "Recarregue os dados do Firebase antes de tentar salvar novamente."
+        )
+        return False
     except Exception as e:
         st.error(f"Erro ao salvar no Firestore: {e}")
         return False

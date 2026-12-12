@@ -374,6 +374,7 @@ def render_novo():
                 grupo_id = str(uuid.uuid4())
                 todas_parcelas = calcular_parcelas(valor_input, n_parcelas)
                 parcelas_a_criar = todas_parcelas[parcela_inicial - 1:]
+                dados_novos = deepcopy(dados)
                 for idx, v in enumerate(parcelas_a_criar):
                     numero_parcela = parcela_inicial + idx
                     mes_ref = somar_meses(mes_primeira, idx).strftime("%Y-%m")
@@ -401,8 +402,9 @@ def render_novo():
                         novo_lancamento["porcentagem_p1"] = float(
                             porcentagem_especifica_p1
                         )
-                    dados["lancamentos"].append(novo_lancamento)
-                if salvar_dados(dados):
+                    dados_novos["lancamentos"].append(novo_lancamento)
+                if salvar_dados(dados_novos):
+                    st.session_state.dados = dados_novos
                     st.session_state.pop("lancamento_duplicado_pendente", None)
                     st.session_state["mensagem_sucesso_salvar"] = (
                         f"✅ Compra parcelada salva! {len(parcelas_a_criar)} parcela(s)."
@@ -430,8 +432,10 @@ def render_novo():
                     novo_lancamento["porcentagem_p1"] = float(
                         porcentagem_especifica_p1
                     )
-                dados["lancamentos"].append(novo_lancamento)
-                if salvar_dados(dados):
+                dados_novos = deepcopy(dados)
+                dados_novos["lancamentos"].append(novo_lancamento)
+                if salvar_dados(dados_novos):
+                    st.session_state.dados = dados_novos
                     st.session_state.pop("lancamento_duplicado_pendente", None)
                     st.session_state["mensagem_sucesso_salvar"] = (
                         f"✅ {tipo} de {fmt_moeda(valor_input)} salva!"

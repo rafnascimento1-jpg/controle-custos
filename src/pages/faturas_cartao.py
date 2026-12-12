@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from src.utils import cabecalho_aba, fmt_moeda, lancamentos_df, mes_ref_de
+from src.utils import cabecalho_aba, fmt_moeda, lancamentos_df
 
 
 def _parcela_label(lancamento):
@@ -34,7 +34,7 @@ def render_faturas_cartao():
     df_mes = df[
         (df["tipo"].astype(str).str.casefold() == "despesa")
         & (df["forma_pagamento"].astype(str).str.casefold() == "crédito")
-        & df.apply(lambda row: mes_ref_de(row) == mes_ref, axis=1)
+        & df["mes_referencia"].eq(mes_ref)
     ].copy()
 
     total_fatura = float(df_mes["valor"].sum()) if not df_mes.empty else 0.0

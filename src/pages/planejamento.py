@@ -1,4 +1,5 @@
 import calendar
+from copy import deepcopy
 from datetime import date, datetime, timedelta
 from html import escape as html_escape
 from urllib.parse import quote
@@ -12,7 +13,7 @@ from src.finance_engine import obter_opcoes_membros
 from src.firebase_service import salvar_dados
 from src.utils import (
     ICONE_CATEGORIA_FALLBACK, cabecalho_aba, fmt_moeda, lancamentos_df,
-    mes_ref_de, obter_icone_categoria, obter_meta_mes, somar_meses,
+    classificar_contrato, obter_icone_categoria, obter_meta_mes, somar_meses,
 )
 
 
@@ -25,12 +26,15 @@ def _adicionar_meses(data_base: date, meses: int) -> date:
 
 
 def _gerar_link_google_agenda(contrato: dict, data_renegociacao: date) -> str:
+    vencimento = _data_vencimento_segura(contrato)
+    if vencimento is None:
+        raise ValueError("O contrato não possui um vencimento válido.")
     titulo = f"Renegociar contrato: {contrato['empresa']}"
     detalhes = "\n".join(
         (
             f"Objeto: {contrato.get('objeto') or 'Não informado'}",
             f"Valor: {fmt_moeda(float(contrato.get('valor', 0.0)))}",
-            f"Vencimento final: {date.fromisoformat(contrato['vencimento']).strftime('%d/%m/%Y')}",
+            f"Vencimento final: {vencimento.strftime('%d/%m/%Y')}",
             f"Observações: {contrato.get('observacoes') or 'Nenhuma'}",
         )
     )
@@ -44,9 +48,41 @@ def _gerar_link_google_agenda(contrato: dict, data_renegociacao: date) -> str:
     )
 
 
+def _data_vencimento_segura(contrato):
+    vencimento = contrato.get("vencimento")
+    if not isinstance(vencimento, str) or not vencimento.strip():
+        return None
+    try:
+        return date.fromisoformat(vencimento)
+    except ValueError:
+        return None
+
+
 def render_contratos():
     dados = st.session_state.dados
-    contratos = dados.setdefault("contratos", [])
+    contratos_salvos = dados.get("contratos", [])
+    if not isinstance(contratos_salvos, list):
+        contratos_salvos = []
+        st.warning("A lista de contratos está em formato inválido.")
+    contratos_invalidos = [
+        contrato
+        for contrato in contratos_salvos
+        if not isinstance(contrato, dict)
+        or _data_vencimento_segura(contrato) is None
+        or classificar_contrato(contrato) == "invalido"
+    ]
+    if contratos_invalidos:
+        st.warning(
+            f"{len(contratos_invalidos)} contrato(s) com vencimento inválido "
+            "não podem ser exibidos. Os dados foram mantidos no workspace."
+        )
+    contratos = [
+        contrato
+        for contrato in contratos_salvos
+        if isinstance(contrato, dict)
+        and _data_vencimento_segura(contrato) is not None
+        and classificar_contrato(contrato) != "invalido"
+    ]
     cabecalho_aba(
         "📑",
         "Gestão de Contratos",
@@ -101,7 +137,8 @@ def render_contratos():
             if not empresa.strip():
                 st.error("Informe o nome da empresa.")
             else:
-                contratos.append(
+                dados_novos = deepcopy(dados)
+                dados_novos.setdefault("contratos", []).append(
                     {
                         "id": str(uuid.uuid4())[:8],
                         "empresa": empresa.strip(),
@@ -112,7 +149,8 @@ def render_contratos():
                         "observacoes": observacoes.strip(),
                     }
                 )
-                if salvar_dados(dados):
+                if salvar_dados(dados_novos):
+                    st.session_state.dados = dados_novos
                     st.success("Contrato cadastrado com sucesso!")
                     st.rerun()
 
@@ -125,26 +163,24 @@ def render_contratos():
     contratos_ordenados = sorted(
         contratos,
         key=lambda contrato: (
-            date.fromisoformat(contrato["vencimento"])
+            _data_vencimento_segura(contrato)
             - timedelta(days=int(contrato.get("antecedencia_dias", 30)))
         ),
     )
     for contrato in contratos_ordenados:
-        vencimento_contrato = date.fromisoformat(contrato["vencimento"])
+        vencimento_contrato = _data_vencimento_segura(contrato)
         data_renegociacao = vencimento_contrato - timedelta(
             days=int(contrato.get("antecedencia_dias", 30))
         )
         dias_ate_renegociacao = (data_renegociacao - hoje).days
         dias_ate_vencimento = (vencimento_contrato - hoje).days
 
-        if dias_ate_vencimento < 0:
-            status = "🔴 Vencido"
-        elif dias_ate_renegociacao <= 0:
-            status = "🟠 Renegociar agora"
-        elif dias_ate_renegociacao <= 15:
-            status = "🟡 Próximo (<= 15d)"
-        else:
-            status = "🟢 Em dia"
+        status = {
+            "vencido": "🔴 Vencido",
+            "renegociar_agora": "🟠 Renegociar agora",
+            "proximo": "🟡 Próximo (<= 15d)",
+            "em_dia": "🟢 Em dia",
+        }[classificar_contrato(contrato, hoje)]
 
         with st.container(border=True):
             st.markdown(f"#### {contrato['empresa']}")
@@ -224,11 +260,18 @@ def render_contratos():
                             else:
                                 novo_vencimento = data_especifica
 
-                            contrato["vencimento"] = novo_vencimento.strftime(
+                            dados_novos = deepcopy(dados)
+                            contrato_novo = next(
+                                item
+                                for item in dados_novos["contratos"]
+                                if item["id"] == contrato["id"]
+                            )
+                            contrato_novo["vencimento"] = novo_vencimento.strftime(
                                 "%Y-%m-%d"
                             )
-                            contrato["valor"] = float(novo_valor)
-                            if salvar_dados(dados):
+                            contrato_novo["valor"] = float(novo_valor)
+                            if salvar_dados(dados_novos):
+                                st.session_state.dados = dados_novos
                                 st.toast("Contrato renovado com sucesso.")
                                 st.rerun()
 
@@ -282,7 +325,13 @@ def render_contratos():
                             if not empresa_editada.strip():
                                 st.error("Informe o nome da empresa.")
                             else:
-                                contrato.update(
+                                dados_novos = deepcopy(dados)
+                                contrato_novo = next(
+                                    item
+                                    for item in dados_novos["contratos"]
+                                    if item["id"] == contrato["id"]
+                                )
+                                contrato_novo.update(
                                     {
                                         "empresa": empresa_editada.strip(),
                                         "objeto": objeto_editado.strip(),
@@ -296,7 +345,8 @@ def render_contratos():
                                         "observacoes": observacoes_editadas.strip(),
                                     }
                                 )
-                                if salvar_dados(dados):
+                                if salvar_dados(dados_novos):
+                                    st.session_state.dados = dados_novos
                                     st.toast("Alterações salvas com sucesso.")
                                     st.rerun()
 
@@ -306,12 +356,14 @@ def render_contratos():
                         key=f"excluir_contrato_{contrato['id']}",
                         width="stretch",
                     ):
-                        dados["contratos"] = [
+                        dados_novos = deepcopy(dados)
+                        dados_novos["contratos"] = [
                             item
-                            for item in contratos
+                            for item in dados_novos.get("contratos", [])
                             if item["id"] != contrato["id"]
                         ]
-                        if salvar_dados(dados):
+                        if salvar_dados(dados_novos):
+                            st.session_state.dados = dados_novos
                             st.success("Contrato removido.")
                             st.rerun()
 
@@ -392,8 +444,10 @@ def render_orcamentos():
     )
 
     if not df.empty:
-        df_mes = df[(df["tipo"] == "despesa") &
-                    (df.apply(lambda r: mes_ref_de(r) == mes_atual, axis=1))].copy()
+        df_mes = df[
+            (df["tipo"] == "despesa")
+            & df["mes_referencia"].eq(mes_atual)
+        ].copy()
     else:
         df_mes = df.iloc[0:0].copy()
 
