@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0e1117">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Controle Custos">
+    <title>Controle de Custos</title>
+    <link rel="manifest" href="./manifest.json">
+    <link rel="apple-touch-icon" href="./icons/icon-192.png">
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #0e1117;
+        color: #fafafa;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      iframe {
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        margin: 0;
+      }
+
+      iframe {
+        border: none;
+        display: block;
+      }
+
+      #fallback {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        gap: 0.75rem;
+        padding: 2rem;
+        text-align: center;
+        background: #0e1117;
+        color: #c9d1d9;
+      }
+
+      #fallback[hidden] {
+        display: none;
+      }
+
+      #fallback strong {
+        color: #fafafa;
+        font-size: 1.15rem;
+      }
+
+      #fallback p {
+        max-width: 32rem;
+        margin: 0;
+        line-height: 1.5;
+      }
+
+      #fallback code {
+        color: #7ee787;
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="app-frame" title="Controle de Custos" allow="clipboard-read; clipboard-write"></iframe>
+    <main id="fallback" role="status" aria-live="polite">
+      <strong id="fallback-title">Preparando o app…</strong>
+      <p id="fallback-message">Aguarde enquanto o Controle de Custos é carregado.</p>
+    </main>
+    <script>
+      const STREAMLIT_APP_URL = "https://larfin.streamlit.app/?embed=true";
+      const frame = document.getElementById("app-frame");
+      const fallback = document.getElementById("fallback");
+      const fallbackTitle = document.getElementById("fallback-title");
+      const fallbackMessage = document.getElementById("fallback-message");
+      const isPlaceholder = STREAMLIT_APP_URL.includes("SEU-APP");
+
+      if (isPlaceholder) {
+        fallbackTitle.textContent = "Configure o endereço do app";
+        fallbackMessage.innerHTML =
+          'Edite <code>STREAMLIT_APP_URL</code> no script desta página com a URL publicada do seu app Streamlit.';
+      } else {
+        const loadingTimeout = window.setTimeout(() => {
+          fallbackTitle.textContent = "O app ainda está carregando";
+          fallbackMessage.textContent =
+            "A conexão está demorando. Verifique sua internet ou aguarde mais um pouco.";
+        }, 12000);
+
+        frame.addEventListener("load", () => {
+          window.clearTimeout(loadingTimeout);
+          fallback.hidden = true;
+        }, { once: true });
+
+        frame.src = STREAMLIT_APP_URL;
+      }
+    </script>
+  </body>
+</html>
