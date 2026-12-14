@@ -1,19 +1,63 @@
-# Wrapper PWA — Controle de Custos
+🚀 Funcionalidades Principais
 
-## Configuração
+Autenticação e Segurança: Sistema completo de login, registo de utilizadores e recuperação de senha integrado ao Firebase Auth.
 
-Abra `index.html` e substitua `STREAMLIT_APP_URL` no início do script pela URL pública do app Streamlit, mantendo `?embed=true` (por exemplo, `https://meu-app.streamlit.app/?embed=true`).
+Workspaces Colaborativos: Partilha de bases de dados entre utilizadores através de códigos de workspace, permitindo o controlo financeiro conjunto (ex: casais ou equipas).
 
-## Publicar no GitHub Pages
+Gestão Operacional:
 
-No GitHub, abra **Settings → Pages**, escolha **Deploy from a branch**, selecione a branch e a pasta `/ (root)` se publicar a raiz do repositório. Como este wrapper fica em `pwa-wrapper/`, publique-o como raiz do site — por exemplo, usando essa pasta como diretório de publicação em um workflow de Pages, ou copiando seu conteúdo para a raiz de uma branch de deploy. O site deve ser servido por HTTPS para que a instalação PWA funcione.
+Registo e listagem de novos lançamentos (despesas e receitas).
 
-## Testar no Chrome para Android
+Controlo de rendas mensais por membro.
 
-Abra a URL publicada no Chrome para Android e use **Instalar app** no menu ou **Adicionar à tela inicial**. Abra o atalho instalado para confirmar que o wrapper inicia em modo standalone e carrega o app em tela cheia.
+Planeamento Financeiro:
 
-Teste também a autenticação Firebase dentro do iframe: faça login e logout, atualize a página e verifique se a sessão persiste. Cookies de terceiros ou políticas de autenticação podem se comportar de forma diferente em um iframe no Chrome mobile; se o login não funcionar, confirme as configurações de domínio e cookies do Firebase e teste o app Streamlit diretamente.
+Orçamentos personalizados por categoria.
 
-## Ícones
+Projeções financeiras a médio/longo prazo.
 
-Os ícones `icons/icon-192.png` e `icons/icon-512.png` são gerados por `generate_icons.py` usando Pillow (`python generate_icons.py`). Para substituí-los, coloque PNGs quadrados de 192×192 e 512×512 nos mesmos caminhos e nomes; o manifesto e o ícone do iOS continuarão apontando para eles.
+Acompanhamento de financiamentos, dívidas/empréstimos concedidos e renovação de contratos com alertas de antecedência.
+
+Análise e Relatórios:
+
+Gestão de acertos de contas pendentes e históricos.
+
+Relatórios detalhados do comportamento financeiro.
+
+Configurações e Flexibilidade:
+
+Gestão de categorias personalizadas.
+
+Importação de dados via Excel.
+
+Seletor de mês de referência global interativo e opção de ocultar valores confidenciais (👁️/🙈).
+
+🛠️ Tecnologias Utilizadas
+
+Python 3.12
+
+Streamlit (Interface Web Interativa)
+
+Firebase Firestore (Base de dados NoSQL em tempo real)
+
+pandas (Manipulação e análise de dados)
+
+📂 Estrutura do Projeto
+
+controle-custos/
+├── app.py                 # Ponto de entrada principal da aplicação Streamlit
+├── pwa-wrapper/           # Wrapper PWA para instalação em dispositivos móveis e desktop
+│   ├── icons/             # Ícones personalizados do aplicativo
+│   ├── index.html         # Estrutura de carregamento full-screen
+│   └── manifest.json      # Configurações do PWA
+├── src/
+│   ├── config.py          # Configurações visuais e estilos CSS
+│   ├── finance_engine.py  # Lógica de cálculo financeiro e membros
+│   ├── firebase_service.py# Camada de integração com o Firebase Firestore
+│   ├── utils.py           # Funções utilitárias (formatação de moeda, datas, etc.)
+│   └── pages/             # Módulos de páginas da aplicação
+│       ├── operacao.py    # Registo, listas e rendas
+│       ├── planejamento.py# Orçamentos, projeções, financiamentos e contratos
+│       ├── analise.py     # Acertos de contas e relatórios
+│       └── configuracao.py# Categorias e importação de dados
+└── README.md
