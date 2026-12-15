@@ -10,7 +10,7 @@ from src.config import CLASSIFICACOES, FORMAS_PAGAMENTO
 from src.finance_engine import obter_opcoes_membros
 from src.firebase_service import salvar_dados
 from src.utils import (
-    badge, cabecalho_aba, calcular_parcelas, fmt_moeda, get_renda,
+    badge, cabecalho_aba, calcular_parcelas, eh_ultima_parcela, fmt_moeda, get_renda,
     lancamentos_df, mes_ref_de, somar_meses,
 )
 
@@ -449,7 +449,20 @@ def render_lista():
     opcoes_pagadores = [p1, p2]
     cabecalho_aba("📋", "Lançamentos",
                   "Filtre, edite e exclua lançamentos. Compras parceladas ficam agrupadas.")
-
+    
+    def render_destaque_ultima_parcela(row):
+        desc_html = html_escape(str(row.get("descricao") or "Parcela"))
+        parc_texto = f"{int(row['parcela_atual'])}/{int(row['total_parcelas'])}"
+        valor_html = html_escape(fmt_moeda(row["valor"]))
+        st.markdown(
+            '<div style="background:rgba(34,197,94,0.10);'
+            'border:1px solid rgba(34,197,94,0.30);'
+            'border-left:4px solid #22c55e;border-radius:9px;'
+            'padding:6px 12px;margin:4px 0 6px;color:#bbf7d0;">'
+            f'🏁 <strong>Última parcela ({parc_texto})</strong> — {desc_html} '
+            f'<span style="color:#4ade80;font-weight:600;">({valor_html} libera no próximo ciclo)</span></div>',
+            unsafe_allow_html=True,
+        )
     def pessoa_antecipacao(row):
         pessoa = row.get("antecipado_por")
         return (str(pessoa).strip()
@@ -675,18 +688,39 @@ def render_lista():
             if st.session_state[expandir_key]:
                 for _, p in g.iterrows():
                     antecipado = bool(p.get("antecipado", False))
+                    ultima_parc = eh_ultima_parcela(p)
                     if antecipado:
                         render_destaque_antecipacao(pessoa_antecipacao(p))
+                    if ultima_parc:
+                        render_destaque_ultima_parcela(p)
                     cp = st.columns([1.0, 0.9, 0.9, 1.0, 1.2, 0.9, 0.9, 0.8, 0.6, 0.6])
-                    cp[0].write(f"└ {p['parcela_atual']}/{int(p['total_parcelas'])}")
-                    cp[1].write(f"📅 {p['mes_referencia']}")
-                    cp[2].write(fmt_moeda(p["valor"]))
+                    parc_fmt = f"{int(p['parcela_atual'])}/{int(p['total_parcelas'])}"
+                    valor_fmt = fmt_moeda(p["valor"])
+                    if ultima_parc:
+                        cp[0].markdown(
+                            f'<span style="color:#4ade80;font-weight:700;">└ {parc_fmt} · 🏁</span>',
+                            unsafe_allow_html=True,
+                        )
+                        cp[1].markdown(
+                            f'<span style="color:#86efac;">📅 {html_escape(str(p["mes_referencia"]))}</span>',
+                            unsafe_allow_html=True,
+                        )
+                        cp[2].markdown(
+                            f'<span style="color:#4ade80;font-weight:700;">{html_escape(valor_fmt)}</span>',
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        cp[0].write(f"└ {parc_fmt}")
+                        cp[1].write(f"📅 {p['mes_referencia']}")
+                        cp[2].write(valor_fmt)
                     cp[3].write(p["categoria"])
                     cp[4].write("")
                     cp[5].write(f"👤 {p['pessoa']}")
                     cp[6].write(f"💳 {p.get('pagador', p['pessoa'])}")
                     cor_badge = "verde" if p["classificacao"] == "Essencial" else "amarelo"
                     badges = [badge(p["classificacao"][:10], cor_badge)]
+                    if ultima_parc:
+                        badges.insert(0, badge("🏁 Última", "verde"))
                     if antecipado:
                         badges.insert(0, badge("✅ Antec.", "azul"))
                     cp[7].markdown(" ".join(badges), unsafe_allow_html=True)

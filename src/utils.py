@@ -260,3 +260,13 @@ def salvar_meta_mensal(mes_ref, chave_widget):
             if meta_mes_anterior is not None
             else obter_meta_mes(dados, mes_ref, "despesa_total")
         )
+def eh_ultima_parcela(lancamento) -> bool:
+    if not lancamento.get("eh_parcela"):
+        return False
+    atual = lancamento.get("parcela_atual")
+    total = lancamento.get("total_parcelas")
+    if pd.isna(atual) or pd.isna(total):
+        return False
+    atual_int = int(atual)
+    total_int = int(total)
+    return total_int > 1 and atual_int == total_int
