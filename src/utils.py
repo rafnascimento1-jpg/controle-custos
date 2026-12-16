@@ -48,7 +48,8 @@ def calcular_parcelas(valor_total, n_parcelas):
 def lancamentos_df(dados):
     cols = ["id","data","tipo","valor","categoria","descricao","forma_pagamento",
             "pessoa","eh_parcela","mes_referencia","pagador","classificacao",
-            "antecipado","antecipado_por"]
+            "antecipado","antecipado_por","parcela_atual","total_parcelas",
+            "grupo_parcela"]
     if not dados.get("lancamentos"):
         return pd.DataFrame(columns=cols)
     df = pd.DataFrame(dados["lancamentos"])
@@ -270,3 +271,15 @@ def eh_ultima_parcela(lancamento) -> bool:
     atual_int = int(atual)
     total_int = int(total)
     return total_int > 1 and atual_int == total_int
+
+
+def eh_primeira_parcela(lancamento) -> bool:
+    if not lancamento.get("eh_parcela"):
+        return False
+    atual = lancamento.get("parcela_atual")
+    total = lancamento.get("total_parcelas")
+    if pd.isna(atual) or pd.isna(total):
+        return False
+    atual_int = int(atual)
+    total_int = int(total)
+    return total_int > 1 and atual_int == 1

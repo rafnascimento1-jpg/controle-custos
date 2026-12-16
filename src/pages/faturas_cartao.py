@@ -4,6 +4,7 @@ import streamlit as st
 from src.finance_engine import obter_opcoes_membros
 from src.utils import (
     cabecalho_aba,
+    eh_primeira_parcela,
     eh_ultima_parcela,
     fmt_moeda,
     get_renda,
@@ -20,7 +21,11 @@ def _parcela_label(lancamento) -> str:
     total = lancamento.get("total_parcelas")
     if pd.notna(atual) and pd.notna(total):
         base = f"{int(atual)}/{int(total)}"
-        return f"{base} · 🏁 Última" if eh_ultima_parcela(lancamento) else base
+        if eh_ultima_parcela(lancamento):
+            return f"{base} · 🏁 Última"
+        if eh_primeira_parcela(lancamento):
+            return f"{base} · 🆕 Nova"
+        return base
     return "Parcelada"
 
 
@@ -59,6 +64,18 @@ def render_faturas_cartao():
     df_ultimas = df_mes[mask_ultimas] if not df_mes.empty else df_mes
     total_liberado = float(df_ultimas["valor"].sum()) if not df_ultimas.empty else 0.0
 
+    mask_novas = (
+        df_parcelas.apply(eh_primeira_parcela, axis=1)
+        if not df_parcelas.empty
+        else pd.Series(dtype=bool)
+    )
+    df_novas = df_parcelas[mask_novas] if not df_parcelas.empty else df_parcelas
+    total_novas_parcelas = (
+        float(df_novas["valor"].sum()) if not df_novas.empty else 0.0
+    )
+    qtd_novas_parcelas = len(df_novas)
+    saldo_parcelas = total_liberado - total_novas_parcelas
+
     renda_mes = float(get_renda(dados, mes_ref, p1) + get_renda(dados, mes_ref, p2))
     if renda_mes > 0 and total_liberado > 0:
         pct_renda = (total_liberado / renda_mes) * 100
@@ -68,7 +85,7 @@ def render_faturas_cartao():
     else:
         delta_renda = "Nenhuma parcela encerra neste mês"
 
-    metricas = st.columns(3)
+    metricas = st.columns(5)
     metricas[0].metric(
         "💳 Fatura estimada",
         fmt_moeda(total_fatura),
@@ -85,6 +102,23 @@ def render_faturas_cartao():
         delta=delta_renda,
         help="Soma das últimas parcelas deste mês que deixam de pesar no mês seguinte.",
     )
+    metricas[3].metric(
+        "🆕 Novas parcelas",
+        fmt_moeda(total_novas_parcelas),
+        help=(
+            f"Valor das parcelas mensais que começam neste mês "
+            f"({qtd_novas_parcelas} compra(s)); não é o valor total das compras."
+        ),
+    )
+    metricas[4].metric(
+        "⚖️ Balanço líquido",
+        fmt_moeda(saldo_parcelas),
+        help=(
+            "Parcelas liberadas menos novas parcelas: "
+            "valor positivo indica folga líquida no próximo ciclo; "
+            "valor negativo indica aumento líquido dos compromissos parcelados."
+        ),
+    )
 
     if df_mes.empty:
         st.info("Nenhuma despesa no crédito para o mês selecionado.")
@@ -95,17 +129,40 @@ def render_faturas_cartao():
             f"🏁 **Últimas parcelas neste mês:** {len(df_ultimas)} compra(s) encerrando "
             f"(libera **{fmt_moeda(total_liberado)}** na próxima fatura / folga na renda)."
         )
+    if not df_novas.empty:
+        st.info(
+            f"🆕 **Novas parcelas neste mês:** {qtd_novas_parcelas} compra(s) iniciando "
+            f"(entram **{fmt_moeda(total_novas_parcelas)}** como compromisso mensal)."
+        )
 
     st.subheader("Lançamentos da fatura")
     apenas_ultimas = False
+    apenas_novas = False
+    key_ultimas = f"fatura_apenas_ultimas_{mes_ref}"
+    key_novas = f"fatura_apenas_novas_{mes_ref}"
     if not df_ultimas.empty:
         apenas_ultimas = st.toggle(
             "Mostrar apenas últimas parcelas",
             value=False,
-            key=f"fatura_apenas_ultimas_{mes_ref}",
+            key=key_ultimas,
+            on_change=lambda: st.session_state.__setitem__(key_novas, False),
         )
+    if not df_novas.empty:
+        apenas_novas = st.toggle(
+            "Mostrar apenas novas parcelas",
+            value=False,
+            key=key_novas,
+            on_change=lambda: st.session_state.__setitem__(key_ultimas, False),
+        )
+    if not df_ultimas.empty and not df_novas.empty:
+        st.caption("Os filtros de últimas e novas parcelas são exclusivos.")
 
-    df_exibir = df_ultimas if apenas_ultimas else df_mes
+    if apenas_novas:
+        df_exibir = df_novas
+    elif apenas_ultimas:
+        df_exibir = df_ultimas
+    else:
+        df_exibir = df_mes
 
     tabela = pd.DataFrame(
         {
