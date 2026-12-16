@@ -6,6 +6,7 @@ from src.utils import (
     cabecalho_aba,
     eh_primeira_parcela,
     eh_ultima_parcela,
+    calcular_balanco_parcelas_cartao,
     fmt_moeda,
     get_renda,
     lancamentos_df,
@@ -56,25 +57,16 @@ def render_faturas_cartao():
     df_parcelas = df_mes[df_mes["eh_parcela"]] if not df_mes.empty else df_mes
     total_parcelas = float(df_parcelas["valor"].sum()) if not df_parcelas.empty else 0.0
 
-    mask_ultimas = (
-        df_mes.apply(eh_ultima_parcela, axis=1)
-        if not df_mes.empty
-        else pd.Series(dtype=bool)
-    )
+    mask_ultimas = df_mes.apply(eh_ultima_parcela, axis=1)
     df_ultimas = df_mes[mask_ultimas] if not df_mes.empty else df_mes
-    total_liberado = float(df_ultimas["valor"].sum()) if not df_ultimas.empty else 0.0
 
-    mask_novas = (
-        df_parcelas.apply(eh_primeira_parcela, axis=1)
-        if not df_parcelas.empty
-        else pd.Series(dtype=bool)
-    )
+    mask_novas = df_parcelas.apply(eh_primeira_parcela, axis=1)
     df_novas = df_parcelas[mask_novas] if not df_parcelas.empty else df_parcelas
-    total_novas_parcelas = (
-        float(df_novas["valor"].sum()) if not df_novas.empty else 0.0
-    )
+    balanco_parcelas = calcular_balanco_parcelas_cartao(df, mes_ref)
+    total_liberado = balanco_parcelas["total_liberado"]
+    total_novas_parcelas = balanco_parcelas["total_novas_parcelas"]
     qtd_novas_parcelas = len(df_novas)
-    saldo_parcelas = total_liberado - total_novas_parcelas
+    saldo_parcelas = balanco_parcelas["saldo_parcelas"]
 
     renda_mes = float(get_renda(dados, mes_ref, p1) + get_renda(dados, mes_ref, p2))
     if renda_mes > 0 and total_liberado > 0:

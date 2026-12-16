@@ -283,3 +283,86 @@ def eh_primeira_parcela(lancamento) -> bool:
     atual_int = int(atual)
     total_int = int(total)
     return total_int > 1 and atual_int == 1
+
+
+def calcular_balanco_parcelas_cartao(df, mes_referencia):
+    """Calcula parcelas liberadas, novas e saldo líquido do mês no crédito."""
+    balanco_zerado = {
+        "total_liberado": 0.0,
+        "total_novas_parcelas": 0.0,
+        "saldo_parcelas": 0.0,
+    }
+    if df is None or df.empty or "valor" not in df.columns:
+        return balanco_zerado
+
+    df_mes = df[
+        df["tipo"].astype(str).str.casefold().eq("despesa")
+        & df["forma_pagamento"].astype(str).str.casefold().eq("crédito")
+        & df["mes_referencia"].eq(mes_referencia)
+    ]
+    if df_mes.empty:
+        return balanco_zerado
+
+    df_ultimas = df_mes[df_mes.apply(eh_ultima_parcela, axis=1)]
+    df_novas = df_mes[df_mes.apply(eh_primeira_parcela, axis=1)]
+    total_liberado = float(df_ultimas["valor"].sum())
+    total_novas_parcelas = float(df_novas["valor"].sum())
+
+    return {
+        "total_liberado": total_liberado,
+        "total_novas_parcelas": total_novas_parcelas,
+        "saldo_parcelas": total_liberado - total_novas_parcelas,
+    }
+
+
+def calcular_impacto_parcelas_mes(df, mes_ref):
+    """Calcula no mês o efeito de parcelas encerradas antes e iniciadas nele."""
+    impacto_zerado = {
+        "liberado_no_mes": 0.0,
+        "novas_no_mes": 0.0,
+        "balanco_liquido": 0.0,
+    }
+    colunas_necessarias = {"tipo", "forma_pagamento", "mes_referencia", "valor"}
+    if (
+        df is None
+        or df.empty
+        or not colunas_necessarias.issubset(df.columns)
+        or not _mes_referencia_valido(mes_ref)
+    ):
+        return impacto_zerado
+
+    mes_anterior = somar_meses(
+        datetime.strptime(mes_ref, "%Y-%m").date(), -1
+    ).strftime("%Y-%m")
+    despesas_credito = (
+        df["tipo"].astype(str).str.casefold().eq("despesa")
+        & df["forma_pagamento"].astype(str).str.casefold().eq("crédito")
+    )
+    df_anterior = df[
+        despesas_credito & df["mes_referencia"].eq(mes_anterior)
+    ]
+    df_mes = df[
+        despesas_credito & df["mes_referencia"].eq(mes_ref)
+    ]
+
+    liberado_no_mes = (
+        float(
+            df_anterior[
+                df_anterior.apply(eh_ultima_parcela, axis=1)
+            ]["valor"].sum()
+        )
+        if not df_anterior.empty else 0.0
+    )
+    novas_no_mes = (
+        float(
+            df_mes[
+                df_mes.apply(eh_primeira_parcela, axis=1)
+            ]["valor"].sum()
+        )
+        if not df_mes.empty else 0.0
+    )
+    return {
+        "liberado_no_mes": liberado_no_mes,
+        "novas_no_mes": novas_no_mes,
+        "balanco_liquido": liberado_no_mes - novas_no_mes,
+    }

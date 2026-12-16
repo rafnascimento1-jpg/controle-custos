@@ -12,6 +12,7 @@ from src.finance_engine import (
 )
 from src.firebase_service import salvar_dados
 from src.utils import (
+    calcular_impacto_parcelas_mes,
     cabecalho_aba, fmt_moeda, get_renda, lancamentos_df,
     obter_meta_mes, salvar_meta_mensal, somar_meses,
 )
@@ -966,3 +967,175 @@ def render_relatorios():
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     )
     st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
+
+    st.divider()
+    periodos_balanco = [
+        "Últimos 12m + Próximo mês",
+        "Próximos 6 meses",
+        "Próximos 12 meses",
+        "Últimos 6 meses",
+        "Personalizado",
+    ]
+    periodo_balanco = st.selectbox(
+        "Período do gráfico de balanço",
+        periodos_balanco,
+        key="rel_balanco_parcelas_periodo",
+        help=(
+            "Os períodos são relativos ao mês de hoje. Os próximos meses "
+            "começam no mês seguinte."
+        ),
+    )
+
+    if periodo_balanco == "Personalizado":
+        meses_personalizados = set()
+        for mes in df["mes_referencia"].dropna().astype(str):
+            if len(mes) != 7:
+                continue
+            try:
+                datetime.strptime(mes, "%Y-%m")
+            except ValueError:
+                continue
+            meses_personalizados.add(mes)
+        meses_personalizados.update(
+            somar_meses(hoje, i).strftime("%Y-%m")
+            for i in range(-11, 13)
+        )
+        meses_personalizados = sorted(meses_personalizados)
+        mes_inicio_padrao = somar_meses(hoje, -11).strftime("%Y-%m")
+        mes_fim_padrao = somar_meses(hoje, 1).strftime("%Y-%m")
+
+        col_mes_inicio, col_mes_fim = st.columns(2)
+        with col_mes_inicio:
+            mes_inicio = st.selectbox(
+                "Mês inicial",
+                meses_personalizados,
+                index=meses_personalizados.index(mes_inicio_padrao),
+                format_func=lambda mes: f"{mes[5:]}/{mes[:4]}",
+                key="rel_balanco_parcelas_mes_inicio",
+            )
+        with col_mes_fim:
+            mes_fim = st.selectbox(
+                "Mês final",
+                meses_personalizados,
+                index=meses_personalizados.index(mes_fim_padrao),
+                format_func=lambda mes: f"{mes[5:]}/{mes[:4]}",
+                key="rel_balanco_parcelas_mes_fim",
+            )
+
+        if mes_inicio > mes_fim:
+            st.warning("O mês inicial deve ser anterior ou igual ao mês final.")
+            return
+
+        data_inicio = datetime.strptime(mes_inicio, "%Y-%m").date()
+        quantidade_meses = (
+            (int(mes_fim[:4]) - data_inicio.year) * 12
+            + int(mes_fim[5:]) - data_inicio.month
+        )
+        meses_parcelas = [
+            somar_meses(data_inicio, i).strftime("%Y-%m")
+            for i in range(quantidade_meses + 1)
+        ]
+        titulo_periodo = (
+            f"Personalizado ({mes_inicio[5:]}/{mes_inicio[:4]} – "
+            f"{mes_fim[5:]}/{mes_fim[:4]})"
+        )
+    else:
+        offsets_periodo = {
+            "Últimos 12m + Próximo mês": range(-11, 2),
+            "Próximos 6 meses": range(1, 7),
+            "Próximos 12 meses": range(1, 13),
+            "Últimos 6 meses": range(-5, 1),
+        }
+        meses_parcelas = [
+            somar_meses(hoje, i).strftime("%Y-%m")
+            for i in offsets_periodo[periodo_balanco]
+        ]
+        titulo_periodo = periodo_balanco
+
+    data_inicio_periodo = datetime.strptime(meses_parcelas[0], "%Y-%m").date()
+    meses_consulta_parcelas = [
+        somar_meses(data_inicio_periodo, i).strftime("%Y-%m")
+        for i in range(-1, len(meses_parcelas))
+    ]
+    df_parcelas_historico = df
+    if pessoa_filtro != "Todas":
+        df_parcelas_historico = df_parcelas_historico[
+            df_parcelas_historico["pessoa"] == pessoa_filtro
+        ]
+    df_parcelas_historico = df_parcelas_historico[
+        df_parcelas_historico["mes_referencia"].isin(meses_consulta_parcelas)
+    ]
+
+    impactos_parcelas = [
+        calcular_impacto_parcelas_mes(df_parcelas_historico, mes)
+        for mes in meses_parcelas
+    ]
+    saldos_parcelas = [
+        impacto["balanco_liquido"] for impacto in impactos_parcelas
+    ]
+
+    st.subheader(
+        "Balanço líquido no fluxo de caixa das parcelas de cartão "
+        f"({titulo_periodo})"
+    )
+    st.caption(
+        "Cada mês considera parcelas encerradas no mês anterior como liberadas "
+        "e novas parcelas iniciadas no mês como novos compromissos. "
+        "Saldo positivo indica folga; saldo negativo, aumento líquido. "
+        "O filtro de Pessoa selecionado é aplicado; período e classificação "
+        "não alteram este histórico."
+    )
+
+    mes_atual_str = hoje.strftime("%Y-%m")
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=meses_parcelas,
+        y=saldos_parcelas,
+        name="Balanço líquido",
+        marker_color=[
+            "#10b981" if saldo >= 0 else "#f87171"
+            for saldo in saldos_parcelas
+        ],
+        marker_line=dict(
+            color=[
+                "#7c3aed" if mes > mes_atual_str else "rgba(0,0,0,0)"
+                for mes in meses_parcelas
+            ],
+            width=[3 if mes > mes_atual_str else 0 for mes in meses_parcelas],
+        ),
+        text=(
+            [_moeda_grafico(saldo) for saldo in saldos_parcelas]
+            if mostrar_valores else None
+        ),
+        textposition="outside",
+        cliponaxis=False,
+        customdata=[
+            [
+                _moeda_grafico(impacto["liberado_no_mes"]),
+                _moeda_grafico(impacto["novas_no_mes"]),
+                _moeda_grafico(impacto["balanco_liquido"]),
+            ]
+            for impacto in impactos_parcelas
+        ],
+        hovertemplate=(
+            "%{x}"
+            "<br>Parcelas liberadas (encerradas no mês anterior): "
+            "%{customdata[0]}"
+            "<br>Novas parcelas (iniciadas no mês): %{customdata[1]}"
+            "<br>Balanço líquido do mês: %{customdata[2]}"
+            "<extra></extra>"
+            if mostrar_valores else
+            "%{x}<extra>Balanço líquido</extra>"
+        ),
+    ))
+    fig.add_hline(y=0, line_color="#94a3b8", line_width=1)
+    fig.update_xaxes(
+        categoryorder="array",
+        categoryarray=meses_parcelas,
+        title=f"Mês de referência ({titulo_periodo})",
+    )
+    fig.update_yaxes(title="Balanço líquido (R$)")
+    _estilo_grafico(fig, margem=dict(t=55, b=75, l=35, r=20))
+    st.plotly_chart(
+        fig, use_container_width=True, key="rel_bar_balanco_parcelas"
+    )
