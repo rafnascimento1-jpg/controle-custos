@@ -460,9 +460,17 @@ def render_orcamentos():
     gasto_total = float(df_mes["valor"].sum()) if not df_mes.empty else 0.0
     saldo_total = meta_total - gasto_total
     texto_saldo = (
-        f"Saldo restante: {fmt_moeda(saldo_total)}"
+        fmt_moeda(saldo_total)
         if saldo_total >= 0
-        else f"Excedido em: {fmt_moeda(abs(saldo_total))}"
+        else f"-{fmt_moeda(abs(saldo_total))}"
+    )
+    ano_ref, mes_ref = (int(parte) for parte in mes_atual.split("-"))
+    dias_mes = calendar.monthrange(ano_ref, mes_ref)[1]
+    valor_por_dia = max(saldo_total, 0.0) / dias_mes
+    texto_diario = (
+        f"{fmt_moeda(valor_por_dia)}/dia"
+        if saldo_total > 0
+        else "R$ 0,00/dia"
     )
 
     st.markdown(
@@ -472,18 +480,34 @@ def render_orcamentos():
             background: #1e293b;
             border: 1px solid #334155;
             border-radius: 12px;
-            padding: 16px 18px;
+            box-sizing: border-box;
+            min-width: 0;
+            overflow: hidden;
+            padding: 12px 14px;
             height: 100%;
         }
         .orcamento-resumo-label {
             color: #94a3b8;
-            font-size: 0.85rem;
+            font-size: 0.78rem;
             margin-bottom: 6px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
         .orcamento-resumo-valor {
             color: #f8fafc;
-            font-size: 1.35rem;
+            font-size: 1.05rem;
             font-weight: 700;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .orcamento-resumo-alerta {
+            background: #2a1820;
+            border-color: #ef444488;
+        }
+        .orcamento-resumo-valor--negativo {
+            color: #f87171;
         }
         .orcamento-card {
             background: #1e293b;
@@ -554,17 +578,39 @@ def render_orcamentos():
         f"{percentual_global:.1f}%" if percentual_global is not None
         else "Sem meta definida"
     )
-    resumo_colunas = st.columns(4)
-    for coluna, rotulo, valor in (
-        (resumo_colunas[0], "Limites configurados", fmt_moeda(meta_total)),
-        (resumo_colunas[1], "Gasto total realizado", fmt_moeda(gasto_total)),
-        (resumo_colunas[2], "Saldo da meta", texto_saldo),
-        (resumo_colunas[3], "Percentual global atingido", texto_percentual_global),
+    resumo_colunas = st.columns(5)
+    excedido = saldo_total < 0
+    for coluna, rotulo, valor, classe_card, classe_valor, titulo in (
+        (
+            resumo_colunas[0], "Limites configurados", fmt_moeda(meta_total),
+            "", "", "",
+        ),
+        (
+            resumo_colunas[1], "Gasto realizado", fmt_moeda(gasto_total),
+            "", "", "",
+        ),
+        (
+            resumo_colunas[2], "Saldo da meta", texto_saldo,
+            " orcamento-resumo-alerta" if excedido else "",
+            " orcamento-resumo-valor--negativo" if excedido else "",
+            texto_saldo,
+        ),
+        (
+            resumo_colunas[3], "% global atingido", texto_percentual_global,
+            "", "", "",
+        ),
+        (
+            resumo_colunas[4], f"Ritmo/dia ({dias_mes}d)", texto_diario,
+            "", " orcamento-resumo-valor--negativo" if excedido else "",
+            f"Base: {dias_mes} dias do ciclo {mes_atual}",
+        ),
     ):
         coluna.markdown(
-            f'<div class="orcamento-resumo">'
-            f'<div class="orcamento-resumo-label">{rotulo}</div>'
-            f'<div class="orcamento-resumo-valor">{html_escape(str(valor))}</div>'
+            f'<div class="orcamento-resumo{classe_card}"'
+            f' title="{html_escape(titulo)}">'
+            f'<div class="orcamento-resumo-label">{html_escape(rotulo)}</div>'
+            f'<div class="orcamento-resumo-valor{classe_valor}">'
+            f'{html_escape(str(valor))}</div>'
             "</div>",
             unsafe_allow_html=True,
         )
