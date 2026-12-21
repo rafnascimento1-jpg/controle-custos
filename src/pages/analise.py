@@ -1,3 +1,4 @@
+import calendar
 from datetime import date, datetime, timedelta
 import uuid
 
@@ -592,6 +593,36 @@ def render_relatorios():
         # fallback: usa o mês global quando o filtro está vazio
         meses_no_filtro = {st.session_state.mes_referencia_global}
 
+    if periodo == "Próximo mês":
+        ano, mes = map(int, mes_global.split("-"))
+        dias = calendar.monthrange(ano, mes)[1]
+    elif periodo == "Este mês":
+        dias = calendar.monthrange(hoje.year, hoje.month)[1]
+    elif periodo == "Mês passado":
+        ultimo_mes = hoje.replace(day=1) - timedelta(days=1)
+        dias = calendar.monthrange(ultimo_mes.year, ultimo_mes.month)[1]
+    elif periodo == "Mês específico" and mes_especifico:
+        ano, mes = map(int, mes_especifico.split("-"))
+        dias = calendar.monthrange(ano, mes)[1]
+    elif (
+        periodo == "Intervalo personalizado"
+        and data_ini
+        and data_fim
+        and data_ini <= data_fim
+    ):
+        dias = (data_fim - data_ini).days + 1
+    elif meses_no_filtro:
+        dias = sum(
+            calendar.monthrange(int(m[:4]), int(m[5:]))[1]
+            for m in meses_no_filtro
+            if len(m) == 7
+        ) or 1
+    else:
+        dias = (
+            max((df_f["data"].max() - df_f["data"].min()).days + 1, 1)
+            if not df_f.empty else 1
+        )
+
     renda_p1 = sum(get_renda(dados, m, p1) for m in meses_no_filtro)
     renda_p2 = sum(get_renda(dados, m, p2) for m in meses_no_filtro)
     renda = renda_p1 + renda_p2
@@ -604,14 +635,14 @@ def render_relatorios():
     else:
         renda_para_saldo = renda
 
-    dias = max((df_f["data"].max() - df_f["data"].min()).days + 1, 1) if not df_f.empty else 1
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("💸 Despesas", fmt_moeda(desp))
     c2.metric("💰 Renda", fmt_moeda(renda),
               help=f"{p1}: {fmt_moeda(renda_p1)} | {p2}: {fmt_moeda(renda_p2)}")
     c3.metric("📊 Saldo", fmt_moeda(renda_para_saldo - desp),
               help=f"Renda ({fmt_moeda(renda_para_saldo)}) − Despesas ({fmt_moeda(desp)})")
-    c4.metric("📅 Média diária", fmt_moeda(desp / dias))
+    c4.metric("📅 Média diária", fmt_moeda(desp / max(dias, 1)),
+              help=f"{fmt_moeda(desp)} em {max(dias, 1)} dia(s) de referência")
 
     # 🪙 Receitas extras (caso você ainda queira ver separado)
     if rec > 0:
