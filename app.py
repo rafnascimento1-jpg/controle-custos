@@ -160,7 +160,7 @@ paginas_por_secao = {
         "🏷️ Categorias": render_categorias,
         "🎛️ Preset de Lançamentos": render_preset_lancamento,
         "⚙️ Importar Excel": render_importar,
-        "💾 Backup Mensal": render_backup,
+        "💾 Backup": render_backup,
     },
 }
 
