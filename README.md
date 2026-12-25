@@ -50,6 +50,17 @@ proteções.
 
 ---
 
+## 📅 Resumo semanal somente leitura
+
+Um workflow agendado do GitHub Actions
+(`.github/workflows/resumo-semanal.yml`) lê o workspace com uma conta de
+serviço somente leitura, agrega a semana anterior e publica uma issue por
+semana neste repositório privado, só com agregados (sem descrições de
+lançamentos individuais). Configuração, modelo de segurança e revogação:
+[`docs/resumo-semanal.md`](./docs/resumo-semanal.md).
+
+---
+
 ## 🛠️ Tecnologias Utilizadas
 
 * [Python 3.12](https://www.python.org/)
