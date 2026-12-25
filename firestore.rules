@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isWorkspaceMember(workspaceId) {
+      return request.auth != null
+        && exists(
+          /databases/$(database)/documents/usuarios/$(request.auth.uid)
+        )
+        && get(
+          /databases/$(database)/documents/usuarios/$(request.auth.uid)
+        ).data.workspace_id == workspaceId;
+    }
+
+    match /usuarios/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      // Vínculos são atualizados pelo backend confiável (Admin SDK).
+      allow write: if false;
+    }
+
+    match /workspaces/{workspaceId} {
+      allow read, write: if isWorkspaceMember(workspaceId);
+
+      match /_snapshots/{snapshotId}/{collectionName}/{documentId} {
+        allow read, write: if isWorkspaceMember(workspaceId);
+      }
+    }
+  }
+}

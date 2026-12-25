@@ -1,6 +1,8 @@
 import base64
 import json
+import logging
 import os
+import uuid
 from datetime import date
 
 import firebase_admin
@@ -24,6 +26,22 @@ if not firebase_admin._apps:
 db = firestore.client()
 FIREBASE_WEB_API_KEY = st.secrets.get("FIREBASE_WEB_API_KEY", "")
 
+_WORKSPACE_STORAGE_FORMAT = 2
+_WORKSPACE_SPLIT_FIELDS = (
+    "lancamentos",
+    "recorrencias",
+    "acertos",
+    "antecipacoes",
+    "antecipacoes_acerto",
+    "dividas",
+    "financiamentos",
+    "contratos",
+)
+_DOCUMENT_WARNING_BYTES = 700 * 1024
+_DOCUMENT_LIMIT_BYTES = 1024 * 1024
+_CHUNK_TARGET_BYTES = 450 * 1024
+_CHUNK_BATCH_SIZE = 400
+
 
 class ConflitoVersaoWorkspace(Exception):
     pass
@@ -38,6 +56,169 @@ def _versao_documento_workspace(documento):
     if isinstance(versao, bool) or not isinstance(versao, int) or versao < 0:
         raise ValueError("A versão salva do workspace é inválida.")
     return versao
+
+
+def _tamanho_aproximado_documento(documento):
+    """Estima o tamanho do documento serializado para telemetria e limite."""
+    return len(
+        json.dumps(documento, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    )
+
+
+def _avisar_tamanho_documento(referencia, documento):
+    tamanho = _tamanho_aproximado_documento(documento)
+    if tamanho > _DOCUMENT_WARNING_BYTES:
+        logging.warning(
+            "Documento Firestore %s próximo do limite: %.1f KB.",
+            referencia,
+            tamanho / 1024,
+        )
+    if tamanho >= _DOCUMENT_LIMIT_BYTES:
+        raise ValueError(
+            f"O documento {referencia} excederia o limite de 1 MiB "
+            f"({tamanho / 1024:.1f} KB)."
+        )
+    return tamanho
+
+
+def _json_compacto(valor):
+    return json.dumps(valor, ensure_ascii=False, separators=(",", ":"))
+
+
+def _criar_chunks(valores, chave_payload):
+    chunks = []
+    chunk_atual = []
+    tamanho_atual = len(f'{{"{chave_payload}":[]}}'.encode("utf-8"))
+    for valor in valores:
+        valor_json = _json_compacto(valor)
+        tamanho_valor = len(valor_json.encode("utf-8"))
+        tamanho_adicional = tamanho_valor + (1 if chunk_atual else 0)
+        if chunk_atual and tamanho_atual + tamanho_adicional > _CHUNK_TARGET_BYTES:
+            chunks.append(chunk_atual)
+            chunk_atual = []
+            tamanho_atual = len(
+                f'{{"{chave_payload}":[]}}'.encode("utf-8")
+            )
+            tamanho_adicional = tamanho_valor
+        chunk_atual.append(valor)
+        tamanho_atual += tamanho_adicional
+    if chunk_atual:
+        chunks.append(chunk_atual)
+    return chunks
+
+
+def _preparar_snapshot(dados):
+    metadados = dict(dados)
+    payloads = {}
+    for campo in _WORKSPACE_SPLIT_FIELDS:
+        if campo not in metadados:
+            continue
+        valores = metadados.pop(campo)
+        if campo == "antecipacoes_acerto":
+            if not isinstance(valores, dict):
+                raise ValueError(
+                    "Os dados de antecipações de acerto estão em formato inválido."
+                )
+            valores_chunk = [[chave, valor] for chave, valor in valores.items()]
+            chave_payload = "entries"
+        else:
+            if not isinstance(valores, list):
+                raise ValueError(
+                    f"A coleção {campo} precisa estar no formato de lista."
+                )
+            valores_chunk = valores
+            chave_payload = "items"
+        payloads[campo] = [
+            criptografar_dados({chave_payload: chunk})
+            for chunk in _criar_chunks(valores_chunk, chave_payload)
+        ]
+
+    documento_metadados = {
+        "payload": criptografar_dados(metadados),
+        "_version": 0,
+        "_storage_format": _WORKSPACE_STORAGE_FORMAT,
+        "_snapshot_id": "pending",
+    }
+    _avisar_tamanho_documento("workspaces/{id}", documento_metadados)
+    documentos_chunks = {}
+    for campo, chunks_cifrados in payloads.items():
+        documentos_chunks[campo] = []
+        for indice, payload_cifrado in enumerate(chunks_cifrados):
+            documento = {"payload": payload_cifrado}
+            referencia = f"workspaces/{{id}}/_snapshots/{{id}}/{campo}/{indice:06d}"
+            _avisar_tamanho_documento(referencia, documento)
+            documentos_chunks[campo].append(documento)
+    return metadados, documentos_chunks
+
+
+def _gravar_snapshot(referencia_workspace, snapshot_id, documentos_chunks):
+    snapshot_ref = referencia_workspace.collection("_snapshots").document(
+        snapshot_id
+    )
+    for campo, documentos in documentos_chunks.items():
+        colecao = snapshot_ref.collection(campo)
+        batch = db.batch()
+        quantidade = 0
+        tamanho_batch = 0
+        for indice, documento in enumerate(documentos):
+            tamanho_documento = _tamanho_aproximado_documento(documento)
+            if quantidade and (
+                quantidade >= _CHUNK_BATCH_SIZE
+                or tamanho_batch + tamanho_documento > 8 * 1024 * 1024
+            ):
+                batch.commit()
+                batch = db.batch()
+                quantidade = 0
+                tamanho_batch = 0
+            batch.set(colecao.document(f"{indice:06d}"), documento)
+            quantidade += 1
+            tamanho_batch += tamanho_documento
+        if quantidade:
+            batch.commit()
+
+
+def _excluir_snapshot(referencia_workspace, snapshot_id):
+    if not snapshot_id:
+        return
+    snapshot_ref = referencia_workspace.collection("_snapshots").document(
+        snapshot_id
+    )
+    try:
+        for campo in _WORKSPACE_SPLIT_FIELDS:
+            colecao = snapshot_ref.collection(campo)
+            batch = db.batch()
+            quantidade = 0
+            for documento in colecao.stream():
+                batch.delete(documento.reference)
+                quantidade += 1
+                if quantidade >= _CHUNK_BATCH_SIZE:
+                    batch.commit()
+                    batch = db.batch()
+                    quantidade = 0
+            if quantidade:
+                batch.commit()
+    except Exception:
+        logging.exception(
+            "Não foi possível remover o snapshot antigo do workspace %s.",
+            referencia_workspace.id,
+        )
+
+
+def _confirmar_snapshot_ativo(referencia_workspace, snapshot_id):
+    try:
+        documento = referencia_workspace.get().to_dict() or {}
+    except Exception:
+        logging.exception(
+            "Não foi possível confirmar o snapshot do workspace %s.",
+            referencia_workspace.id,
+        )
+        return None
+    if documento.get("_snapshot_id") == snapshot_id:
+        return documento
+    _excluir_snapshot(referencia_workspace, snapshot_id)
+    return None
 
 
 def autenticar_usuario(email, senha, operacao):
@@ -252,12 +433,84 @@ def carregar_dados(user_uid=None):
     workspace_id = st.session_state["workspace_id"]
     validar_acesso_workspace(user_uid, workspace_id)
     referencia = db.collection("workspaces").document(workspace_id)
-    snapshot = referencia.get()
-    dados_raw = snapshot.to_dict() if snapshot.exists else None
-    versao = _versao_documento_workspace(dados_raw or {})
-    if dados_raw is not None:
-        dados_raw.pop("_version", None)
-    dados = descriptografar_dados(dados_raw)
+    for _ in range(3):
+        snapshot = referencia.get()
+        dados_raw = snapshot.to_dict() if snapshot.exists else None
+        versao = _versao_documento_workspace(dados_raw or {})
+        formato_armazenamento = (dados_raw or {}).get("_storage_format", 1)
+        snapshot_id = (dados_raw or {}).get("_snapshot_id")
+        if (
+            isinstance(formato_armazenamento, bool)
+            or not isinstance(formato_armazenamento, int)
+            or formato_armazenamento
+            not in (1, _WORKSPACE_STORAGE_FORMAT)
+        ):
+            raise ValueError("O formato de armazenamento do workspace é inválido.")
+        if dados_raw is not None:
+            dados_raw.pop("_version", None)
+            dados_raw.pop("_storage_format", None)
+            dados_raw.pop("_snapshot_id", None)
+            snapshot_counts = dados_raw.pop("_snapshot_counts", None)
+        else:
+            snapshot_counts = None
+        dados = descriptografar_dados(dados_raw)
+        if formato_armazenamento != _WORKSPACE_STORAGE_FORMAT:
+            break
+        if not isinstance(snapshot_id, str) or not snapshot_id:
+            snapshot_atual = referencia.get().to_dict() or {}
+            if snapshot_atual.get("_snapshot_id") != snapshot_id:
+                continue
+            raise ValueError("O snapshot do workspace está ausente ou inválido.")
+        if not isinstance(snapshot_counts, dict):
+            raise ValueError("A contagem de chunks do workspace é inválida.")
+
+        snapshot_ref = referencia.collection("_snapshots").document(snapshot_id)
+        snapshot_invalido = False
+        for campo in _WORKSPACE_SPLIT_FIELDS:
+            quantidade_esperada = snapshot_counts.get(campo)
+            if (
+                isinstance(quantidade_esperada, bool)
+                or not isinstance(quantidade_esperada, int)
+                or quantidade_esperada < 0
+            ):
+                raise ValueError(f"A contagem de chunks de {campo} é inválida.")
+            dados_lidos = []
+            snapshots = sorted(
+                snapshot_ref.collection(campo).stream(),
+                key=lambda documento: documento.id,
+            )
+            if len(snapshots) != quantidade_esperada:
+                snapshot_invalido = True
+                break
+            for documento in snapshots:
+                chunk = descriptografar_dados(documento.to_dict())
+                chave_payload = (
+                    "entries" if campo == "antecipacoes_acerto" else "items"
+                )
+                valores = chunk.get(chave_payload)
+                if not isinstance(valores, list):
+                    snapshot_invalido = True
+                    break
+                dados_lidos.extend(valores)
+            if snapshot_invalido:
+                break
+            if campo == "antecipacoes_acerto":
+                dados[campo] = dict(dados_lidos)
+            else:
+                dados[campo] = dados_lidos
+        if snapshot_invalido:
+            snapshot_atual = referencia.get().to_dict() or {}
+            if snapshot_atual.get("_snapshot_id") != snapshot_id:
+                continue
+            raise ValueError("Um chunk do workspace está ausente ou inválido.")
+        snapshot_atual = referencia.get().to_dict() or {}
+        if snapshot_atual.get("_snapshot_id") != snapshot_id:
+            continue
+        break
+    else:
+        raise RuntimeError(
+            "O workspace mudou durante a leitura. Tente recarregar os dados."
+        )
     membros_ausentes = "membros" not in dados
     dados.setdefault("lancamentos", [])
     dados.setdefault("recorrencias", [])
@@ -346,9 +599,25 @@ def salvar_dados(dados):
         )
         return False
 
+    referencia = db.collection("workspaces").document(workspace_id)
+    snapshot_anterior = None
+    snapshot_id = str(uuid.uuid4())
     try:
-        conteudo_criptografado = criptografar_dados(dados)
-        referencia = db.collection("workspaces").document(workspace_id)
+        metadados, documentos_chunks = _preparar_snapshot(dados)
+        snapshot_atual = {
+            "payload": criptografar_dados(metadados),
+            "_version": 0,
+            "_storage_format": _WORKSPACE_STORAGE_FORMAT,
+            "_snapshot_id": snapshot_id,
+            "_snapshot_counts": {
+                campo: len(documentos_chunks.get(campo, []))
+                for campo in _WORKSPACE_SPLIT_FIELDS
+            },
+        }
+        _avisar_tamanho_documento(
+            f"workspaces/{workspace_id}", snapshot_atual
+        )
+        _gravar_snapshot(referencia, snapshot_id, documentos_chunks)
 
         @firestore.transactional
         def salvar_com_versao(transaction):
@@ -358,21 +627,38 @@ def salvar_dados(dados):
             if versao_atual != versao_esperada:
                 raise ConflitoVersaoWorkspace
             nova_versao = versao_atual + 1
+            snapshot_atual["_version"] = nova_versao
+            nonlocal snapshot_anterior
+            snapshot_anterior = documento.get("_snapshot_id")
             transaction.set(
                 referencia,
-                {"payload": conteudo_criptografado, "_version": nova_versao},
+                snapshot_atual,
             )
             return nova_versao
 
         nova_versao = salvar_com_versao(db.transaction())
         st.session_state[chave_versao] = nova_versao
+        _excluir_snapshot(referencia, snapshot_anterior)
         return True
     except ConflitoVersaoWorkspace:
+        _excluir_snapshot(referencia, snapshot_id)
         st.error(
             "Este workspace foi alterado em outra sessão. "
             "Recarregue os dados do Firebase antes de tentar salvar novamente."
         )
         return False
     except Exception as e:
+        snapshot_confirmado = _confirmar_snapshot_ativo(
+            referencia, snapshot_id
+        )
+        if snapshot_confirmado is not None:
+            st.session_state[chave_versao] = _versao_documento_workspace(
+                snapshot_confirmado
+            )
+            _excluir_snapshot(referencia, snapshot_anterior)
+            st.warning(
+                "O Firestore confirmou a gravação após uma resposta inesperada."
+            )
+            return True
         st.error(f"Erro ao salvar no Firestore: {e}")
         return False

@@ -23,6 +23,31 @@ Um aplicativo web moderno e modular desenvolvido em **Streamlit** e integrado ao
   * Importação de dados via Excel.
   * Seletor de mês de referência global interativo e opção de ocultar valores confidenciais (`👁️/🙈`).
 
+## 🔐 Firestore e workspaces
+
+O documento `workspaces/{workspace_id}` mantém os metadados e a configuração do
+workspace. Lançamentos, recorrências, acertos, antecipações, dívidas,
+financiamentos e contratos são gravados em chunks cifrados na subcoleção
+`_snapshots`, para evitar que o documento principal cresça sem limite. A API
+Python continua entregando essas informações às páginas no mesmo formato de
+listas/dicionários usado anteriormente.
+
+Workspaces no formato legado (um único documento com todos os dados) continuam
+sendo lidos. A migração é feita no primeiro salvamento bem-sucedido: o novo
+snapshot é gravado antes de o documento principal trocar seu ponteiro, portanto
+uma falha deixa a versão anterior ativa. Não é necessário executar uma migração
+manual.
+
+O arquivo [`firestore.rules`](./firestore.rules) é uma base de regras para
+leituras/escritas via SDK cliente. Publique e revise as regras em
+**Firebase Console → Firestore Database → Regras**. Elas usam
+`usuarios/{uid}.workspace_id` como vínculo de membro e bloqueiam escrita direta
+em `usuarios`; alterações de vínculo devem passar pelo backend confiável. O
+servidor usa Firebase Admin SDK, que ignora as regras do Firestore. Portanto,
+publique também a configuração IAM mínima para a conta de serviço e mantenha a
+validação de vínculo no backend: publicar as regras não substitui essas
+proteções.
+
 ---
 
 ## 🛠️ Tecnologias Utilizadas

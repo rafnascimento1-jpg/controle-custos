@@ -145,7 +145,22 @@ def render_sidebar(dados):
 
             st.markdown("**🔗 Compartilhar Banco de Dados**")
             st.write("Compartilhe este código com quem deve usar o mesmo banco:")
-            st.code(workspace_id)
+            revelar_codigo = st.toggle(
+                "Revelar código do workspace",
+                value=False,
+                key="revelar_codigo_workspace",
+            )
+            if (
+                revelar_codigo
+                and st.session_state.get("mostrar_valores", True)
+            ):
+                st.code(workspace_id)
+            else:
+                st.caption("Código do workspace: ••••••••")
+                if revelar_codigo:
+                    st.caption(
+                        "Ative “Mostrar valores” para revelar o código."
+                    )
 
             if st.session_state.pop("workspace_proprio_restaurado", False):
                 st.success("Workspace próprio restaurado com sucesso.")

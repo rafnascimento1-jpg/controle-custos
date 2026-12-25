@@ -31,6 +31,8 @@ def _estilo_grafico(fig, margem=None):
         plot_bgcolor="rgba(0,0,0,0)",
         margin=margem or dict(t=40, b=30, l=20, r=20),
     )
+    if not st.session_state.get("mostrar_valores", True):
+        fig.update_yaxes(showticklabels=False, title_text="")
 
 
 def render_acerto():
@@ -263,7 +265,7 @@ def render_acerto():
                     observacao = (
                         f"{obs} | {antecipacao_obs}" if obs else antecipacao_obs
                     )
-                dados["acertos"].append({
+                acerto = {
                     "id": str(uuid.uuid4()),
                     "mes": mes_acerto_label,
                     "devedor": devedor,
@@ -273,10 +275,14 @@ def render_acerto():
                     "data_registro": datetime.now().strftime("%Y-%m-%d"),
                     "data_pagamento": None,
                     "observacao": observacao,
-                })
+                }
+                dados["acertos"].append(acerto)
                 if salvar_dados(dados):
                     st.success("Acerto registrado no histórico!")
                     st.rerun()
+                else:
+                    dados["acertos"].remove(acerto)
+                    st.error("O acerto não foi registrado na nuvem.")
 
     with st.expander("📋 Ver detalhamento por categoria e pessoa"):
         df_desp = df_ac[df_ac["tipo"] == "despesa"].copy()
@@ -468,15 +474,31 @@ def render_acertos_pendentes():
             cols[3].write(f"**{fmt_moeda(a['valor'])}**")
             cols[4].caption(f"Reg.: {a['data_registro']} | {a.get('observacao','') or '—'}")
             if cols[5].button("✅ Pago", key=f"pg_{a['id']}"):
+                status_anterior = a["status"]
+                tinha_data_pagamento = "data_pagamento" in a
+                pagamento_anterior = a.get("data_pagamento")
                 a["status"] = "Transferido"
                 a["data_pagamento"] = date.today().strftime("%Y-%m-%d")
                 if salvar_dados(dados):
                     st.success("Marcado como transferido!")
                     st.rerun()
+                else:
+                    a["status"] = status_anterior
+                    if tinha_data_pagamento:
+                        a["data_pagamento"] = pagamento_anterior
+                    else:
+                        a.pop("data_pagamento", None)
+                    st.error("O acerto não foi atualizado na nuvem.")
             if cols[6].button("🗑️", key=f"del_ac_{a['id']}"):
-                dados["acertos"] = [x for x in dados["acertos"] if x["id"] != a["id"]]
+                acertos_anteriores = dados["acertos"]
+                dados["acertos"] = [
+                    x for x in acertos_anteriores if x["id"] != a["id"]
+                ]
                 if salvar_dados(dados):
                     st.rerun()
+                else:
+                    dados["acertos"] = acertos_anteriores
+                    st.error("O acerto não foi excluído da nuvem.")
 
     st.divider()
     st.markdown("### 📜 Histórico de transferidos")
@@ -879,17 +901,23 @@ def render_relatorios():
     st.subheader("Evolução de gastos vs meta mensal (Últimos 12 meses + Próximo mês)")
     mes_meta_ativa = st.session_state.mes_referencia_global
     chave_meta_mensal = f"rel_meta_mensal_{mes_meta_ativa}"
-    st.number_input(
-        f"Meta mensal de {mes_meta_ativa[5:]}/{mes_meta_ativa[:4]} (R$)",
-        min_value=0.0,
-        step=100.0,
-        format="%.2f",
-        value=obter_meta_mes(dados, mes_meta_ativa, "despesa_total"),
-        key=chave_meta_mensal,
-        on_change=salvar_meta_mensal,
-        args=(mes_meta_ativa, chave_meta_mensal),
-        help="Defina o limite mensal para comparar com os gastos de cada mês.",
-    )
+    if mostrar_valores:
+        st.number_input(
+            f"Meta mensal de {mes_meta_ativa[5:]}/{mes_meta_ativa[:4]} (R$)",
+            min_value=0.0,
+            step=100.0,
+            format="%.2f",
+            value=obter_meta_mes(dados, mes_meta_ativa, "despesa_total"),
+            key=chave_meta_mensal,
+            on_change=salvar_meta_mensal,
+            args=(mes_meta_ativa, chave_meta_mensal),
+            help="Defina o limite mensal para comparar com os gastos de cada mês.",
+        )
+    else:
+        st.caption(
+            "A meta mensal está oculta. Ative “Mostrar valores” para visualizá-la "
+            "ou editá-la."
+        )
 
     # 1. Gera 13 meses: de 11 meses atrás (-11) até o próximo mês (+1)
     # Ex: de Dez/2025 até Dez/2026 (se hoje for Nov/2026)
@@ -997,6 +1025,8 @@ def render_relatorios():
         margin=dict(t=40, b=30, l=20, r=20),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     )
+    if not mostrar_valores:
+        fig.update_yaxes(showticklabels=False, title_text="")
     st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
 
     st.divider()
@@ -1166,6 +1196,8 @@ def render_relatorios():
         title=f"Mês de referência ({titulo_periodo})",
     )
     fig.update_yaxes(title="Balanço líquido (R$)")
+    if not mostrar_valores:
+        fig.update_yaxes(showticklabels=False, title_text="")
     _estilo_grafico(fig, margem=dict(t=55, b=75, l=35, r=20))
     st.plotly_chart(
         fig, use_container_width=True, key="rel_bar_balanco_parcelas"
