@@ -1,33 +1,36 @@
 # 💰 Controle de Custos
 
-Um aplicativo web moderno e modular desenvolvido em **Streamlit** e integrado ao **Firebase Firestore** para o gerenciamento colaborativo e eficiente de despesas, receitas, orçamentos, contratos e acertos financeiros mensais.
+Aplicativo web modular desenvolvido com **Streamlit** e integrado ao **Firebase Firestore** para o gerenciamento colaborativo de despesas, receitas, orçamentos, contratos e acertos financeiros mensais.
 
 ---
 
 ## 🚀 Funcionalidades Principais
 
-* **Autenticação e Segurança**: Sistema completo de login, registo de utilizadores e recuperação de senha integrado ao Firebase Auth.
-* **Workspaces Colaborativos**: Partilha de bases de dados entre utilizadores através de códigos de workspace, permitindo o controlo financeiro conjunto (ex: casais ou equipas).
-* **Gestão Operacional**:
-  * Registo e listagem de novos lançamentos (despesas e receitas).
-  * Controlo de rendas mensais por membro.
-* **Planeamento Financeiro**:
-  * Orçamentos personalizados por categoria.
-  * Projeções financeiras a médio/longo prazo.
-  * Acompanhamento de financiamentos, dívidas/empréstimos concedidos e renovação de contratos com alertas de antecedência.
-* **Análise e Relatórios**:
-  * Gestão de acertos de contas pendentes e históricos.
-  * Relatórios detalhados do comportamento financeiro.
-* **Configurações e Flexibilidade**:
-  * Gestão de categorias personalizadas.
-  * Importação de dados via Excel.
-  * Seletor de mês de referência global interativo e opção de ocultar valores confidenciais (`👁️/🙈`).
+* **Autenticação e segurança**: login, cadastro de usuários e recuperação de senha integrados ao Firebase Authentication.
+* **Workspaces colaborativos**: compartilhamento de dados entre usuários por meio de códigos de workspace, permitindo o controle financeiro conjunto, por exemplo, entre casais ou equipes.
+* **Operação**:
+  * Novo Lançamento e Lançamentos para registrar e consultar despesas e receitas.
+  * Faturas de Cartão.
+  * Assinaturas & Recorrências, com sincronização automática de lançamentos recorrentes via `src/recurrence_service.py`.
+  * Renda Mensal por membro.
+* **Planejamento**:
+  * Orçamentos e Projeção financeira.
+  * Financiamentos e Empréstimos Concedidos.
+  * Contratos com alertas de vencimento.
+* **Análise**:
+  * Acerto de Contas e Histórico de Acertos.
+  * Relatórios do comportamento financeiro.
+* **Configuração**:
+  * Categorias e Preset de Lançamentos.
+  * Importar Excel.
+  * Backup com exportação mensal para Excel, backup completo em JSON e resumo semanal anonimizado em JSON.
+* **Preferências gerais**: seletor global do mês de referência e opção para ocultar valores confidenciais (`👁️/🙈`).
 
 ## 🔐 Firestore e workspaces
 
 O documento `workspaces/{workspace_id}` mantém os metadados e a configuração do
 workspace. Lançamentos, recorrências, acertos, antecipações, dívidas,
-financiamentos e contratos são gravados em chunks cifrados na subcoleção
+financiamentos e contratos são gravados em chunks criptografados na subcoleção
 `_snapshots`, para evitar que o documento principal cresça sem limite. A API
 Python continua entregando essas informações às páginas no mesmo formato de
 listas/dicionários usado anteriormente.
@@ -48,30 +51,63 @@ publique também a configuração IAM mínima para a conta de serviço e mantenh
 validação de vínculo no backend: publicar as regras não substitui essas
 proteções.
 
----
-
 ## 🛠️ Tecnologias Utilizadas
 
 * [Python 3.12](https://www.python.org/)
-* [Streamlit](https://streamlit.io/) (Interface Web Interativa)
-* [Firebase Firestore](https://firebase.google.com/) (Base de dados NoSQL em tempo real)
-* `pandas` (Manipulação e análise de dados)
+* [Streamlit](https://streamlit.io/) (interface web interativa)
+* [Firebase Firestore](https://firebase.google.com/) (banco de dados NoSQL em tempo real)
+* `pandas` (manipulação e análise de dados)
 
----
+## ▶️ Execução local e PWA
+
+Na raiz do repositório, inicie o aplicativo com:
+
+```bash
+streamlit run app.py
+```
+
+O wrapper PWA está em [`pwa-wrapper/`](./pwa-wrapper/).
 
 ## 📂 Estrutura do Projeto
 
 ```text
 controle-custos/
-├── app.py                # Ponto de entrada principal da aplicação Streamlit
+├── app.py
+├── firestore.rules
+├── README.md
+├── requirements.txt
+├── pwa-wrapper/
+│   ├── index.html
+│   ├── manifest.json
+│   ├── icons/
+│   └── generate_icons.py
 ├── src/
-│   ├── config.py         # Configurações visuais e estilos CSS
-│   ├── finance_engine.py # Lógica de cálculo financeiro e membros
-│   ├── firebase_service.py# Camada de integração com o Firebase Firestore
-│   ├── utils.py          # Funções utilitárias (formatação de moeda, datas, etc.)
-│   └── pages/            # Módulos de páginas da aplicação
-│       ├── operacao.py   # Registo, listas e rendas
-│       ├── planejamento.py# Orçamentos, projeções, financiamentos e contratos
-│       ├── analise.py    # Acertos de contas e relatórios
-│       └── configuracao.py# Categorias e importação de dados
-└── README.md
+│   ├── app_helpers.py
+│   ├── backup_service.py
+│   ├── config.py
+│   ├── finance_engine.py
+│   ├── firebase_service.py
+│   ├── google_drive_service.py
+│   ├── monthly_export.py
+│   ├── recurrence_service.py
+│   ├── ui_layout.py
+│   ├── utils.py
+│   ├── weekly_summary.py
+│   └── pages/
+│       ├── analise.py
+│       ├── backup.py
+│       ├── configuracao.py
+│       ├── exportar.py
+│       ├── faturas_cartao.py
+│       ├── operacao.py
+│       ├── planejamento.py
+│       └── recorrencias.py
+└── tests/
+    ├── test_app_helpers.py
+    ├── test_backup_service.py
+    ├── test_firebase_service.py
+    ├── test_monthly_export.py
+    ├── test_recurrence_service.py
+    ├── test_utils.py
+    └── test_weekly_summary.py
+```
