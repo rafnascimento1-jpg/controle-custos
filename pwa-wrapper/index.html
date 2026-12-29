@@ -67,6 +67,25 @@
         color: #7ee787;
         overflow-wrap: anywhere;
       }
+
+      #fallback button,
+      #fallback a {
+        justify-self: center;
+        color: #fafafa;
+        font: inherit;
+      }
+
+      #fallback button {
+        padding: 0.65rem 1rem;
+        border: 1px solid #8b949e;
+        border-radius: 0.5rem;
+        background: #21262d;
+        cursor: pointer;
+      }
+
+      #fallback a {
+        color: #79c0ff;
+      }
     </style>
   </head>
   <body>
@@ -74,6 +93,10 @@
     <main id="fallback" role="status" aria-live="polite">
       <strong id="fallback-title">Preparando o app…</strong>
       <p id="fallback-message">Aguarde enquanto o Controle de Custos é carregado.</p>
+      <button id="wake-button" type="button">Tentar acordar / Recarregar</button>
+      <a href="https://larfin.streamlit.app/" target="_blank" rel="noopener noreferrer">
+        Abrir o app em uma aba externa
+      </a>
     </main>
     <script>
       const STREAMLIT_APP_URL = "https://larfin.streamlit.app/?embed=true";
@@ -81,6 +104,7 @@
       const fallback = document.getElementById("fallback");
       const fallbackTitle = document.getElementById("fallback-title");
       const fallbackMessage = document.getElementById("fallback-message");
+      const wakeButton = document.getElementById("wake-button");
       const isPlaceholder = STREAMLIT_APP_URL.includes("SEU-APP");
 
       if (isPlaceholder) {
@@ -88,18 +112,55 @@
         fallbackMessage.innerHTML =
           'Edite <code>STREAMLIT_APP_URL</code> no script desta página com a URL publicada do seu app Streamlit.';
       } else {
-        const loadingTimeout = window.setTimeout(() => {
-          fallbackTitle.textContent = "O app ainda está carregando";
-          fallbackMessage.textContent =
-            "A conexão está demorando. Verifique sua internet ou aguarde mais um pouco.";
-        }, 12000);
+        let loadingTimeout;
+        let loadingTimedOut = false;
+
+        const showFallback = (title, message) => {
+          fallbackTitle.textContent = title;
+          fallbackMessage.textContent = message;
+          fallback.hidden = false;
+        };
+
+        const loadApp = (url, isRetry = false) => {
+          window.clearTimeout(loadingTimeout);
+          loadingTimedOut = false;
+          showFallback(
+            isRetry ? "Tentando acordar o app…" : "Preparando o app…",
+            isRetry
+              ? "Aguarde enquanto tentamos recarregar o Controle de Custos."
+              : "Aguarde enquanto o Controle de Custos é carregado."
+          );
+          loadingTimeout = window.setTimeout(() => {
+            loadingTimedOut = true;
+            showFallback(
+              "O app ainda está carregando",
+              "A conexão está demorando. Tente recarregar ou abra o app em uma aba externa."
+            );
+          }, 12000);
+          frame.src = url;
+        };
+
+        wakeButton.addEventListener("click", () => {
+          const separator = STREAMLIT_APP_URL.includes("?") ? "&" : "?";
+          loadApp(`${STREAMLIT_APP_URL}${separator}_wake=${Date.now()}`, true);
+        });
 
         frame.addEventListener("load", () => {
           window.clearTimeout(loadingTimeout);
-          fallback.hidden = true;
-        }, { once: true });
+          if (!loadingTimedOut) {
+            fallback.hidden = true;
+          }
+        });
 
-        frame.src = STREAMLIT_APP_URL;
+        frame.addEventListener("error", () => {
+          window.clearTimeout(loadingTimeout);
+          showFallback(
+            "Não foi possível carregar o app",
+            "Verifique sua conexão, tente recarregar ou abra o app em uma aba externa."
+          );
+        });
+
+        loadApp(STREAMLIT_APP_URL);
       }
     </script>
   </body>
