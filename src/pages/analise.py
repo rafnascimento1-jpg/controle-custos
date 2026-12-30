@@ -505,13 +505,149 @@ def render_acertos_pendentes():
     if not pagos:
         st.caption("Nenhum acerto transferido ainda.")
     else:
+        pagos_ordenados = sorted(
+            pagos, key=lambda x: x.get("data_pagamento") or "", reverse=True
+        )
         hist = pd.DataFrame([
             {"Mês": a["mes"], "De": a["devedor"], "Para": a["credor"],
              "Valor": fmt_moeda(a["valor"]),
              "Data pagamento": a.get("data_pagamento", "—")}
-            for a in sorted(pagos, key=lambda x: x.get("data_pagamento") or "", reverse=True)
+            for a in pagos_ordenados
         ])
         st.dataframe(hist, use_container_width=True, hide_index=True)
+        acertos_por_id = {acerto["id"]: acerto for acerto in pagos_ordenados}
+        acerto_id_selecionado = st.selectbox(
+            "Selecionar transferência",
+            options=list(acertos_por_id),
+            format_func=lambda acerto_id: (
+                f"{acertos_por_id[acerto_id]['mes']} · "
+                f"{acertos_por_id[acerto_id]['devedor']} → "
+                f"{acertos_por_id[acerto_id]['credor']} · "
+                f"{fmt_moeda(acertos_por_id[acerto_id]['valor'])}"
+            ),
+            key=f"selecionar_acerto_transferido_{workspace_id}",
+        )
+        if acerto_id_selecionado is not None:
+            acerto = acertos_por_id[acerto_id_selecionado]
+            try:
+                pagamento_atual = datetime.strptime(
+                    acerto.get("data_pagamento") or "", "%Y-%m-%d"
+                ).date()
+            except (TypeError, ValueError):
+                pagamento_atual = date.today()
+            try:
+                valor_atual = max(float(acerto.get("valor") or 0), 0.01)
+            except (TypeError, ValueError):
+                valor_atual = 0.01
+
+            with st.expander("✏️ Editar transferência selecionada", expanded=False):
+                with st.form(f"editar_acerto_{acerto['id']}"):
+                    col_mes, col_devedor, col_credor = st.columns(3)
+                    with col_mes:
+                        mes_texto = st.text_input(
+                            "Mês (YYYY-MM)",
+                            value=acerto.get("mes", ""),
+                            key=f"editar_acerto_mes_{acerto['id']}",
+                        )
+                    devedor_atual = acerto.get("devedor") or p1
+                    credor_atual = acerto.get("credor") or p2
+                    opcoes_devedores = list(dict.fromkeys(
+                        [p1, p2, devedor_atual]
+                    ))
+                    opcoes_credores = list(dict.fromkeys(
+                        [p1, p2, credor_atual]
+                    ))
+                    with col_devedor:
+                        devedor_editado = st.selectbox(
+                            "De",
+                            options=opcoes_devedores,
+                            index=opcoes_devedores.index(devedor_atual),
+                            key=f"editar_acerto_devedor_{acerto['id']}",
+                        )
+                    with col_credor:
+                        credor_editado = st.selectbox(
+                            "Para",
+                            options=opcoes_credores,
+                            index=opcoes_credores.index(credor_atual),
+                            key=f"editar_acerto_credor_{acerto['id']}",
+                        )
+
+                    col_valor, col_data, col_status = st.columns(3)
+                    with col_valor:
+                        valor_editado = st.number_input(
+                            "Valor (R$)",
+                            min_value=0.01,
+                            value=valor_atual,
+                            step=10.0,
+                            format="%.2f",
+                            key=f"editar_acerto_valor_{acerto['id']}",
+                        )
+                    with col_data:
+                        pagamento_editado = st.date_input(
+                            "Data de pagamento",
+                            value=pagamento_atual,
+                            key=f"editar_acerto_data_{acerto['id']}",
+                        )
+                    with col_status:
+                        status_editado = st.selectbox(
+                            "Status",
+                            options=["Transferido", "Pendente"],
+                            index=0,
+                            key=f"editar_acerto_status_{acerto['id']}",
+                        )
+                    observacao_editada = st.text_input(
+                        "Observação",
+                        value=acerto.get("observacao", "") or "",
+                        key=f"editar_acerto_observacao_{acerto['id']}",
+                    )
+                    salvar_edicao = st.form_submit_button("Salvar alterações")
+
+                if salvar_edicao:
+                    try:
+                        mes_editado = datetime.strptime(
+                            mes_texto.strip(), "%Y-%m"
+                        ).strftime("%Y-%m")
+                    except ValueError:
+                        st.warning("Informe o mês no formato YYYY-MM.")
+                    else:
+                        if valor_editado <= 0:
+                            st.warning("O valor precisa ser maior que zero.")
+                        else:
+                            acerto_anterior = acerto.copy()
+                            acerto.update({
+                                "mes": mes_editado,
+                                "devedor": devedor_editado,
+                                "credor": credor_editado,
+                                "valor": float(valor_editado),
+                                "data_pagamento": (
+                                    pagamento_editado.strftime("%Y-%m-%d")
+                                    if status_editado == "Transferido" else None
+                                ),
+                                "observacao": observacao_editada,
+                                "status": status_editado,
+                            })
+                            if salvar_dados(dados):
+                                st.success("Acerto atualizado!")
+                                st.rerun()
+                            else:
+                                acerto.clear()
+                                acerto.update(acerto_anterior)
+                                st.error("O acerto não foi atualizado na nuvem.")
+
+                if st.button(
+                    "🗑️ Excluir acerto",
+                    key=f"excluir_acerto_transferido_{acerto['id']}",
+                ):
+                    acertos_anteriores = dados["acertos"]
+                    dados["acertos"] = [
+                        item for item in acertos_anteriores
+                        if item["id"] != acerto["id"]
+                    ]
+                    if salvar_dados(dados):
+                        st.rerun()
+                    else:
+                        dados["acertos"] = acertos_anteriores
+                        st.error("O acerto não foi excluído da nuvem.")
 
 
 def render_relatorios():
