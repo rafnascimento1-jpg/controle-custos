@@ -485,6 +485,15 @@ def render_lista():
         st.info("Nenhum lançamento ainda.")
         return
 
+    def pagador_efetivo(row):
+        for campo in ("pagador", "pessoa"):
+            valor = row.get(campo)
+            if pd.notna(valor) and str(valor).strip():
+                return str(valor).strip()
+        return "Não informado"
+
+    pagadores_efetivos = df.apply(pagador_efetivo, axis=1)
+
     col1, col2, col3, col4, col5, col6 = st.columns(6)
     with col1:
         mes_global = st.session_state.mes_referencia_global
@@ -502,8 +511,11 @@ def render_lista():
         cat_sel = st.selectbox("Categoria", ["Todas"] + dados["categorias"],
                             key="lista_cat_sel")
     with col3:
-        tipo_sel = st.selectbox("Tipo", ["Todos", "Despesa", "Receita"],
-                                key="lista_tipo_sel")
+        pagador_sel = st.selectbox(
+            "Quem pagou",
+            ["Todos"] + opcoes_pagadores + ["Não informado"],
+            key="lista_pagador_sel",
+        )
     with col4:
         pessoa_sel = st.selectbox("Pessoa", ["Todas"] + opcoes_pessoas + ["Não informado"],
                                 key="lista_pessoa_sel")
@@ -533,8 +545,8 @@ def render_lista():
         df_f = df_f[df_f.apply(lambda r: mes_ref_de(r) == mes_sel, axis=1)]
     if cat_sel != "Todas":
         df_f = df_f[df_f["categoria"] == cat_sel]
-    if tipo_sel != "Todos":
-        df_f = df_f[df_f["tipo"] == tipo_sel.lower()]
+    if pagador_sel != "Todos":
+        df_f = df_f[pagadores_efetivos.loc[df_f.index] == pagador_sel]
     if pessoa_sel != "Todas":
         df_f = df_f[df_f["pessoa"] == pessoa_sel]
     if class_sel != "Todas":
