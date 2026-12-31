@@ -41,6 +41,15 @@ snapshot é gravado antes de o documento principal trocar seu ponteiro, portanto
 uma falha deixa a versão anterior ativa. Não é necessário executar uma migração
 manual.
 
+Cada salvamento bem-sucedido incrementa `_version` e registra `updated_at` e
+`updated_by_uid` no documento principal. Se outra sessão avançar a revisão, a
+gravação é bloqueada; a aplicação preserva os dados editados como pendentes,
+oferece exportação local e retry, além de uma ação explícita para sobrescrever a
+versão remota. A edição normal fica pausada enquanto houver uma gravação
+pendente, evitando que uma nova alteração esconda a anterior. Snapshots antigos
+só são removidos depois da troca confirmada do manifesto. A aba Backup exibe
+estimativas de chunks/tamanho e contadores de leitura e escrita da sessão.
+
 O arquivo [`firestore.rules`](./firestore.rules) é uma base de regras para
 leituras/escritas via SDK cliente. Publique e revise as regras em
 **Firebase Console → Firestore Database → Regras**. Elas usam

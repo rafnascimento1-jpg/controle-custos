@@ -102,6 +102,16 @@ class FakeStreamlit:
 
 
 class FirebaseWorkspaceStorageTests(unittest.TestCase):
+    def _dados_workspace_vazio(self):
+        dados = {
+            campo: []
+            for campo in firebase_service._WORKSPACE_SPLIT_FIELDS
+            if campo != "antecipacoes_acerto"
+        }
+        dados["antecipacoes_acerto"] = {}
+        dados["membros"] = ["Ana", "Rui"]
+        return dados
+
     def test_chunking_keeps_all_values_in_original_order(self):
         values = [{"id": str(index), "value": "x" * 12} for index in range(8)]
 
@@ -246,6 +256,231 @@ class FirebaseWorkspaceStorageTests(unittest.TestCase):
             documento_legado,
         )
         self.assertTrue(fake_st.errors)
+
+    def test_revision_conflict_preserves_data_and_allows_explicit_overwrite(self):
+        workspace_id = "ws_conflict"
+        database = FakeDatabase({
+            ("workspaces", workspace_id): {
+                "payload": "remote",
+                "_version": 3,
+            }
+        })
+        fake_st = FakeStreamlit()
+        dados = self._dados_workspace_vazio()
+        dados["lancamentos"] = [{"id": "local"}]
+
+        with (
+            patch.object(firebase_service, "db", database),
+            patch.object(firebase_service, "st", fake_st),
+            patch.object(
+                firebase_service,
+                "criptografar_dados",
+                side_effect=lambda value: json.dumps(value, ensure_ascii=False),
+            ),
+            patch.object(firebase_service.firestore, "transactional", lambda fn: fn),
+        ):
+            fake_st.session_state.update({
+                "workspace_id": workspace_id,
+                "user": {"uid": "user-1"},
+                firebase_service._chave_versao_workspace(workspace_id): 2,
+            })
+
+            self.assertFalse(firebase_service.salvar_dados(dados))
+            self.assertTrue(
+                fake_st.session_state["_workspace_pending"]["conflict"]
+            )
+            self.assertEqual(
+                database.documents[("workspaces", workspace_id)]["_version"],
+                3,
+            )
+
+            self.assertTrue(
+                firebase_service.salvar_dados(
+                    dados, sobrescrever_conflito=True
+                )
+            )
+
+        documento = database.documents[("workspaces", workspace_id)]
+        self.assertEqual(documento["_version"], 4)
+        self.assertEqual(documento["updated_by_uid"], "user-1")
+        self.assertTrue(documento["updated_at"])
+        self.assertNotIn("_workspace_pending", fake_st.session_state)
+
+    def test_old_chunks_are_collected_after_manifest_switch_in_its_workspace(self):
+        workspace_id = "ws_chunks"
+        old_snapshot = "snapshot-old"
+        database = FakeDatabase({
+            ("workspaces", workspace_id): {
+                "payload": "previous",
+                "_version": 1,
+                "_storage_format": 2,
+                "_snapshot_id": old_snapshot,
+                "_snapshot_counts": {
+                    campo: 0 for campo in firebase_service._WORKSPACE_SPLIT_FIELDS
+                },
+            },
+            (
+                "workspaces", workspace_id, "_snapshots", old_snapshot,
+                "lancamentos", "000000",
+            ): {"payload": "old-0"},
+            (
+                "workspaces", workspace_id, "_snapshots", old_snapshot,
+                "lancamentos", "000001",
+            ): {"payload": "old-1"},
+            (
+                "workspaces", "ws_other", "_snapshots", old_snapshot,
+                "lancamentos", "000000",
+            ): {"payload": "other-workspace"},
+        })
+        fake_st = FakeStreamlit()
+        dados = self._dados_workspace_vazio()
+        dados["lancamentos"] = [{"id": "new"}]
+
+        with (
+            patch.object(firebase_service, "db", database),
+            patch.object(firebase_service, "st", fake_st),
+            patch.object(
+                firebase_service,
+                "criptografar_dados",
+                side_effect=lambda value: json.dumps(value, ensure_ascii=False),
+            ),
+            patch.object(firebase_service.firestore, "transactional", lambda fn: fn),
+        ):
+            fake_st.session_state.update({
+                "workspace_id": workspace_id,
+                "user": {"uid": "user-1"},
+                firebase_service._chave_versao_workspace(workspace_id): 1,
+            })
+            self.assertTrue(firebase_service.salvar_dados(dados))
+
+        self.assertNotIn(
+            (
+                "workspaces", workspace_id, "_snapshots", old_snapshot,
+                "lancamentos", "000000",
+            ),
+            database.documents,
+        )
+        self.assertIn(
+            (
+                "workspaces", "ws_other", "_snapshots", old_snapshot,
+                "lancamentos", "000000",
+            ),
+            database.documents,
+        )
+        documento_atual = database.documents[("workspaces", workspace_id)]
+        self.assertEqual(documento_atual["_snapshot_counts"]["lancamentos"], 1)
+
+    def test_partial_snapshot_write_is_rolled_back_without_replacing_manifest(self):
+        workspace_id = "ws_partial"
+        documento_original = {
+            "payload": "old",
+            "_version": 5,
+            "_storage_format": 2,
+            "_snapshot_id": "snapshot-active",
+            "_snapshot_counts": {
+                campo: 0 for campo in firebase_service._WORKSPACE_SPLIT_FIELDS
+            },
+        }
+        database = FakeDatabase({
+            ("workspaces", workspace_id): dict(documento_original)
+        })
+        fake_st = FakeStreamlit()
+
+        def gravar_parcial(referencia, snapshot_id, documentos_chunks):
+            chunk_ref = (
+                referencia.collection("_snapshots")
+                .document(snapshot_id)
+                .collection("lancamentos")
+                .document("000000")
+            )
+            database.documents[chunk_ref.path] = {"payload": "partial"}
+            raise RuntimeError("falha após gravação parcial")
+
+        with (
+            patch.object(firebase_service, "db", database),
+            patch.object(firebase_service, "st", fake_st),
+            patch.object(
+                firebase_service,
+                "criptografar_dados",
+                side_effect=lambda value: json.dumps(value, ensure_ascii=False),
+            ),
+            patch.object(
+                firebase_service,
+                "_gravar_snapshot",
+                side_effect=gravar_parcial,
+            ),
+        ):
+            fake_st.session_state.update({
+                "workspace_id": workspace_id,
+                firebase_service._chave_versao_workspace(workspace_id): 5,
+            })
+            self.assertFalse(
+                firebase_service.salvar_dados(self._dados_workspace_vazio())
+            )
+
+        self.assertEqual(
+            database.documents[("workspaces", workspace_id)],
+            documento_original,
+        )
+        self.assertFalse(
+            any(
+                len(path) > 2
+                and path[:2] == ("workspaces", workspace_id)
+                and path[2] == "_snapshots"
+                and path[3] != "snapshot-active"
+                for path in database.documents
+            )
+        )
+        self.assertIn("_workspace_pending", fake_st.session_state)
+
+    def test_workspace_diagnostic_measures_only_active_workspace_chunks(self):
+        workspace_id = "ws_diagnostic"
+        snapshot_id = "snapshot-active"
+        root = {
+            "payload": "metadata",
+            "_snapshot_id": snapshot_id,
+            "_snapshot_counts": {"lancamentos": 1},
+            "updated_at": "2026-12-31T10:00:00+00:00",
+        }
+        chunk = {"payload": "encrypted-chunk"}
+        database = FakeDatabase({
+            ("workspaces", workspace_id): root,
+            (
+                "workspaces", workspace_id, "_snapshots", snapshot_id,
+                "lancamentos", "000000",
+            ): chunk,
+            (
+                "workspaces", "ws_other", "_snapshots", snapshot_id,
+                "lancamentos", "000000",
+            ): {"payload": "other"},
+        })
+        fake_st = FakeStreamlit()
+
+        with (
+            patch.object(firebase_service, "db", database),
+            patch.object(firebase_service, "st", fake_st),
+            patch.object(firebase_service, "validar_acesso_workspace"),
+        ):
+            fake_st.session_state.update({
+                "workspace_id": workspace_id,
+                "user": {"uid": "user-1"},
+            })
+            diagnostico = firebase_service.obter_diagnostico_workspace()
+
+        self.assertEqual(diagnostico["chunk_count"], 1)
+        self.assertEqual(
+            diagnostico["largest_chunk_bytes"],
+            firebase_service._tamanho_aproximado_documento(chunk),
+        )
+        self.assertEqual(
+            diagnostico["total_bytes"],
+            firebase_service._tamanho_aproximado_documento(root)
+            + firebase_service._tamanho_aproximado_documento(chunk),
+        )
+        self.assertEqual(
+            diagnostico["updated_at"],
+            "2026-12-31T10:00:00+00:00",
+        )
 
 
 if __name__ == "__main__":

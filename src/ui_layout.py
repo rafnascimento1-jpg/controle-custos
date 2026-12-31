@@ -1,13 +1,16 @@
+from copy import deepcopy
 from datetime import date, datetime
 
 import streamlit as st
 
+from src.backup_service import gerar_json_backup_completo
 from src.finance_engine import obter_opcoes_membros
 from src.firebase_service import (
     autenticar_usuario,
     avisos_dados_legados,
     conectar_workspace_usuario,
     restaurar_workspace_usuario,
+    salvar_dados,
     solicitar_redefinicao_senha,
 )
 from src.utils import (
@@ -209,6 +212,71 @@ def render_sidebar(dados):
                 st.session_state["workspace_id"] = workspace_atual
                 st.rerun()
             st.caption("Sincroniza automaticamente ao salvar/editar")
+
+
+def render_salvamento_pendente(workspace_id):
+    pendente = st.session_state.get("_workspace_pending")
+    if (
+        not isinstance(pendente, dict)
+        or pendente.get("workspace_id") != workspace_id
+    ):
+        return False
+
+    conflito = pendente.get("conflict", False)
+    with st.container(border=True):
+        if conflito:
+            st.error(
+                "Conflito de revisão: há alterações locais não sincronizadas "
+                "e o workspace remoto avançou."
+            )
+            st.caption(
+                "Exporte ou revise os dados antes de sobrescrever explicitamente "
+                "a versão remota."
+            )
+        else:
+            st.warning(
+                "Há alterações locais pendentes de sincronização. "
+                "Elas continuam disponíveis nesta sessão."
+            )
+
+        col_retry, col_force = st.columns(2)
+        if col_retry.button(
+            "Tentar salvar novamente",
+            key="retry_workspace_save",
+            width="stretch",
+        ):
+            if salvar_dados(pendente["data"]):
+                st.session_state.dados = deepcopy(pendente["data"])
+                st.session_state.pop("_workspace_pending", None)
+                st.rerun()
+        if conflito and col_force.button(
+            "Sobrescrever versão remota",
+            key="overwrite_workspace_revision",
+            type="secondary",
+            width="stretch",
+        ):
+            if salvar_dados(
+                pendente["data"], sobrescrever_conflito=True
+            ):
+                st.session_state.dados = deepcopy(pendente["data"])
+                st.session_state.pop("_workspace_pending", None)
+                st.session_state.pop("_workspace_conflict", None)
+                st.rerun()
+
+        try:
+            backup_pendente = gerar_json_backup_completo(pendente["data"])
+        except (TypeError, ValueError, KeyError) as erro:
+            st.error(f"Não foi possível exportar os dados pendentes: {erro}")
+        else:
+            st.download_button(
+                "Baixar backup local das alterações",
+                data=backup_pendente,
+                file_name="Backup_Alteracoes_Pendentes.json",
+                mime="application/json",
+                key="download_pending_workspace_backup",
+                width="stretch",
+            )
+    return True
 
 
 def render_resumo_topo():

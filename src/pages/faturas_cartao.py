@@ -170,4 +170,4 @@ def render_faturas_cartao():
             "Valor": df_exibir["valor"].apply(fmt_moeda),
         }
     )
-    st.dataframe(tabela, use_container_width=True, hide_index=True)
+    st.dataframe(tabela, width="stretch", hide_index=True)

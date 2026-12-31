@@ -6,11 +6,13 @@ from copy import deepcopy
 from datetime import date
 import hashlib
 import json
+import logging
 from html import escape as html_escape
 
 from src.config import aplicar_estilos
 from src.firebase_service import (
     carregar_dados,
+    obter_diagnostico_workspace,
     obter_workspace_usuario,
     salvar_dados,
 )
@@ -30,6 +32,7 @@ from src.recurrence_service import sincronizar_recorrencias
 from src.ui_layout import (
     render_resumo_topo,
     render_sidebar,
+    render_salvamento_pendente,
     render_tela_autenticacao,
 )
 from src.utils import somar_meses
@@ -63,6 +66,15 @@ if "dados" not in st.session_state:
 
 dados = st.session_state.dados
 CURRENT_WORKSPACE_ID = st.session_state["workspace_id"]
+
+
+def _ha_salvamento_pendente():
+    pendente = st.session_state.get("_workspace_pending")
+    return (
+        isinstance(pendente, dict)
+        and pendente.get("workspace_id") == CURRENT_WORKSPACE_ID
+    )
+
 
 if "mes_referencia_global" not in st.session_state:
     st.session_state.mes_referencia_global = somar_meses(date.today(), 1).strftime("%Y-%m")
@@ -103,8 +115,9 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+banner_sync_renderizado = render_salvamento_pendente(CURRENT_WORKSPACE_ID)
 
-if dados.get("recorrencias"):
+if dados.get("recorrencias") and not _ha_salvamento_pendente():
     mes_alvo_recorrencias = st.session_state.mes_referencia_global
     assinatura_recorrencias = _assinatura_sincronizacao_recorrencias(
         CURRENT_WORKSPACE_ID, mes_alvo_recorrencias, dados
@@ -122,17 +135,44 @@ if dados.get("recorrencias"):
         except ValueError as erro:
             dados["lancamentos"] = lancamentos_antes_da_sincronizacao
             st.session_state[chave_assinatura_recorrencias] = assinatura_recorrencias
+            logging.warning(
+                "Sincronização de recorrências inválida no workspace %s: %s",
+                CURRENT_WORKSPACE_ID,
+                erro,
+            )
             st.error(f"Não foi possível atualizar as cobranças recorrentes: {erro}")
         else:
             if recorrencias_sincronizadas:
+                ids_anteriores = {
+                    item.get("id") for item in lancamentos_antes_da_sincronizacao
+                }
+                ids_atuais = {
+                    item.get("id") for item in dados["lancamentos"]
+                }
                 if salvar_dados(dados):
                     st.session_state[chave_assinatura_recorrencias] = (
                         _assinatura_sincronizacao_recorrencias(
                             CURRENT_WORKSPACE_ID, mes_alvo_recorrencias, dados
                         )
                     )
+                    logging.info(
+                        "Recorrências sincronizadas no workspace %s para %s "
+                        "(%d incluídos, %d removidos).",
+                        CURRENT_WORKSPACE_ID,
+                        mes_alvo_recorrencias,
+                        len(ids_atuais - ids_anteriores),
+                        len(ids_anteriores - ids_atuais),
+                    )
                 else:
                     dados["lancamentos"] = lancamentos_antes_da_sincronizacao
+                    st.session_state[chave_assinatura_recorrencias] = (
+                        assinatura_recorrencias
+                    )
+                    logging.warning(
+                        "Falha ao salvar recorrências no workspace %s; "
+                        "lançamentos restaurados.",
+                        CURRENT_WORKSPACE_ID,
+                    )
             else:
                 st.session_state[chave_assinatura_recorrencias] = assinatura_recorrencias
 
@@ -253,7 +293,11 @@ st.markdown(
     unsafe_allow_html=True,
 )
 render_pagina = paginas_por_secao.get(secao_ativa, {}).get(pagina_ativa)
-if callable(render_pagina):
-    render_pagina()
-else:
-    st.error("A página selecionada não está disponível. Selecione outra opção.")
+if not _ha_salvamento_pendente():
+    if callable(render_pagina):
+        render_pagina()
+    else:
+        st.error("A página selecionada não está disponível. Selecione outra opção.")
+
+if not banner_sync_renderizado and _ha_salvamento_pendente():
+    st.rerun()

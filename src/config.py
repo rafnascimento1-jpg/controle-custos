@@ -27,8 +27,30 @@ def aplicar_estilos():
         --slate-border: #334155;
         --slate-text: #f8fafc;
         --slate-muted: #94a3b8;
+        --slate-sidebar: #111c31;
+        --slate-secondary: #cbd5e1;
+        --slate-subtle: #64748b;
+        --slate-elevated: #26364c;
+        --slate-alternate: #202f45;
+        --slate-hover: #29384f;
         --emerald: #10b981;
         --emerald-hover: #059669;
+        --emerald-soft: rgba(16, 185, 129, 0.11);
+        --emerald-border: rgba(16, 185, 129, 0.42);
+        --blue-soft: rgba(59, 130, 246, 0.12);
+        --blue-border: rgba(147, 197, 253, 0.28);
+        --blue-text: #bfdbfe;
+        --status-success: var(--emerald);
+        --status-success-soft: rgba(16, 185, 129, 0.12);
+        --status-success-border: rgba(16, 185, 129, 0.4);
+        --status-warning: #f59e0b;
+        --status-warning-soft: rgba(245, 158, 11, 0.12);
+        --status-warning-border: rgba(245, 158, 11, 0.4);
+        --status-danger: #ef4444;
+        --status-danger-strong: #f87171;
+        --status-danger-soft: rgba(239, 68, 68, 0.1);
+        --status-danger-border: rgba(239, 68, 68, 0.5);
+        --alert-radius: 11px;
     }
     .stApp {
         background-color: var(--slate-bg);
@@ -38,7 +60,7 @@ def aplicar_estilos():
         background-color: rgba(15, 23, 42, 0.88);
     }
     [data-testid="stSidebar"] {
-        background-color: #111c31;
+        background-color: var(--slate-sidebar);
         border-right: 1px solid var(--slate-border);
     }
     [data-testid="stSidebar"] > div:first-child {
@@ -88,10 +110,10 @@ def aplicar_estilos():
         gap: 0.35rem;
         flex: 0 0 auto;
         padding: 0.48rem 0.78rem;
-        border: 1px solid rgba(147, 197, 253, 0.28);
+        border: 1px solid var(--blue-border);
         border-radius: 999px;
-        background: rgba(59, 130, 246, 0.12);
-        color: #bfdbfe;
+        background: var(--blue-soft);
+        color: var(--blue-text);
         font-size: 0.82rem;
         font-weight: 600;
         white-space: nowrap;
@@ -107,11 +129,11 @@ def aplicar_estilos():
         line-height: 1.4;
     }
     .page-breadcrumb strong {
-        color: #cbd5e1;
+        color: var(--slate-secondary);
         font-weight: 600;
     }
     .breadcrumb-separator {
-        color: #64748b;
+        color: var(--slate-subtle);
     }
     [data-testid="stMetric"] {
         background: linear-gradient(
@@ -130,7 +152,7 @@ def aplicar_estilos():
                     transform 0.18s ease;
     }
     [data-testid="stMetric"]:hover {
-        border-color: rgba(16, 185, 129, 0.42);
+        border-color: var(--emerald-border);
         box-shadow: 0 7px 18px rgba(2, 6, 23, 0.24);
         transform: translateY(-1px);
     }
@@ -172,8 +194,8 @@ def aplicar_estilos():
         color: var(--slate-text);
     }
     .stButton > button:not([kind="primary"]):hover {
-        background-color: #29384f;
-        border-color: #475569;
+        background-color: var(--slate-hover);
+        border-color: var(--slate-border);
         box-shadow: 0 3px 10px rgba(2, 6, 23, 0.24);
         transform: translateY(-1px);
     }
@@ -235,7 +257,7 @@ def aplicar_estilos():
     }
     [data-baseweb="popover"] [role="option"]:hover,
     [data-baseweb="popover"] [aria-selected="true"] {
-        background-color: #29384f;
+        background-color: var(--slate-hover);
     }
     hr {
         margin: 1.35rem 0;
@@ -243,7 +265,7 @@ def aplicar_estilos():
         border-top: 1px solid var(--slate-border);
     }
     [data-testid="stAlert"] {
-        border-radius: 11px;
+        border-radius: var(--alert-radius);
     }
     [data-testid="stSegmentedControl"] {
         margin-bottom: 0.75rem;
@@ -282,7 +304,7 @@ def aplicar_estilos():
         color: var(--slate-text);
     }
     thead tr th {
-        background-color: #26364c !important;
+        background-color: var(--slate-elevated) !important;
         color: var(--slate-text) !important;
         border-bottom: 1px solid var(--slate-border) !important;
     }
@@ -291,10 +313,10 @@ def aplicar_estilos():
         color: var(--slate-text);
     }
     tbody tr:nth-child(even) {
-        background-color: #202f45;
+        background-color: var(--slate-alternate);
     }
     .tab-header {
-        background: linear-gradient(120deg, rgba(16, 185, 129, 0.11), rgba(30, 41, 59, 0.72));
+        background: linear-gradient(120deg, var(--emerald-soft), rgba(30, 41, 59, 0.72));
         padding: 1.1rem 1.25rem;
         border: 1px solid var(--slate-border);
         border-left: 4px solid var(--emerald);
@@ -311,6 +333,122 @@ def aplicar_estilos():
         font-size: 0.9rem;
         line-height: 1.5;
         margin-top: 0.3rem;
+    }
+    .orcamento-resumo {
+        background: var(--slate-surface);
+        border: 1px solid var(--slate-border);
+        border-radius: 12px;
+        box-sizing: border-box;
+        height: 100%;
+        min-width: 0;
+        overflow: hidden;
+        padding: 12px 14px;
+    }
+    .orcamento-resumo-label {
+        color: var(--slate-muted);
+        font-size: 0.78rem;
+        margin-bottom: 6px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .orcamento-resumo-valor {
+        color: var(--slate-text);
+        font-size: 1.05rem;
+        font-weight: 700;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .orcamento-resumo-alerta {
+        background: var(--status-danger-soft);
+        border-color: var(--status-danger-border);
+    }
+    .orcamento-resumo-valor--negativo {
+        color: var(--status-danger-strong);
+    }
+    .orcamento-card {
+        background: var(--slate-surface);
+        border: 1px solid var(--slate-border);
+        border-radius: 12px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        justify-content: space-between;
+        min-height: 190px;
+        padding: 14px 16px;
+        width: 100%;
+    }
+    .orcamento-card-titulo {
+        align-items: center;
+        color: var(--slate-text);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: space-between;
+        font-size: 1rem;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+    .orcamento-card-status {
+        border-radius: 999px;
+        font-size: 0.74rem;
+        font-weight: 650;
+        line-height: 1.35;
+        padding: 3px 10px;
+        white-space: nowrap;
+    }
+    .orcamento-card-status--success {
+        background: var(--status-success-soft);
+        border: 1px solid var(--status-success-border);
+        color: var(--status-success);
+    }
+    .orcamento-card-status--warning {
+        background: var(--status-warning-soft);
+        border: 1px solid var(--status-warning-border);
+        color: var(--status-warning);
+    }
+    .orcamento-card-status--danger {
+        background: var(--status-danger-soft);
+        border: 1px solid var(--status-danger-border);
+        color: var(--status-danger-strong);
+    }
+    .orcamento-card-detalhes {
+        color: var(--slate-secondary);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 18px;
+        font-size: 0.85rem;
+        margin-bottom: 10px;
+    }
+    .orcamento-card-detalhes strong,
+    .orcamento-card-percentual {
+        color: var(--slate-text);
+    }
+    .orcamento-card-percentual {
+        font-size: 1rem;
+        font-weight: 750;
+    }
+    .orcamento-barra-fundo {
+        background: var(--slate-border);
+        border-radius: 999px;
+        height: 10px;
+        overflow: hidden;
+        width: 100%;
+    }
+    .orcamento-barra {
+        border-radius: 999px;
+        height: 100%;
+    }
+    .orcamento-barra--success {
+        background: var(--status-success);
+    }
+    .orcamento-barra--warning {
+        background: var(--status-warning);
+    }
+    .orcamento-barra--danger {
+        background: var(--status-danger);
     }
     @media (max-width: 640px) {
         .app-heading {
@@ -341,9 +479,31 @@ def aplicar_estilos():
             overflow-wrap: anywhere !important;
             word-break: break-word !important;
         }
-        [data-testid="column"] {
-            min-width: 48% !important;
-            flex: 1 1 48% !important;
+        [data-testid="stHorizontalBlock"]:has(
+            > [data-testid="column"] [data-testid="stMetric"]
+        ):not(:has(> [data-testid="column"] .stButton)) {
+            flex-wrap: wrap !important;
+        }
+        [data-testid="stHorizontalBlock"]:has(
+            > [data-testid="column"] [data-testid="stMetric"]
+        ):not(:has(> [data-testid="column"] .stButton))
+        > [data-testid="column"] {
+            flex: 1 1 calc(50% - 0.5rem) !important;
+            min-width: calc(50% - 0.5rem) !important;
+        }
+        [data-testid="stHorizontalBlock"]:has(
+            > [data-testid="column"] .stButton
+        ) {
+            flex-wrap: nowrap !important;
+            overflow-x: auto;
+            overscroll-behavior-x: contain;
+        }
+        [data-testid="stHorizontalBlock"]:has(
+            > [data-testid="column"] .stButton
+        )
+        > [data-testid="column"] {
+            flex: 0 0 auto !important;
+            min-width: 5.5rem !important;
         }
         [data-testid="stMetricValue"] > div {
             overflow-wrap: anywhere !important;

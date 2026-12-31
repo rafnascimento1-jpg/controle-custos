@@ -1,4 +1,5 @@
 import unittest
+from copy import deepcopy
 from datetime import date
 
 from src.recurrence_service import (
@@ -92,6 +93,22 @@ class RecurrenceServiceTests(unittest.TestCase):
             sincronizar_recorrencias(self.data, alem_do_limite)
 
         self.assertEqual(len(self.data["lancamentos"]), total_no_limite)
+
+    def test_sync_failure_does_not_partially_mutate_existing_transactions(self):
+        mes_atual = date.today().replace(day=1).strftime("%Y-%m")
+        self._create(quantity=2, start=mes_atual)
+        self.assertTrue(sincronizar_recorrencias(self.data, mes_atual))
+        self.data["lancamentos"][0]["descricao"] = "Descrição alterada"
+        self.data["lancamentos"][1]["valor"] = "inválido"
+        antes = deepcopy(self.data)
+
+        with self.assertRaises(ValueError):
+            sincronizar_recorrencias(
+                self.data,
+                somar_meses(date.today().replace(day=1), 1).strftime("%Y-%m"),
+            )
+
+        self.assertEqual(self.data, antes)
 
     def test_pause_resume_and_cancel_only_remove_future_occurrences(self):
         atual = date.today().replace(day=1)

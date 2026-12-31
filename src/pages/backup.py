@@ -1,14 +1,45 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import streamlit as st
+from google.api_core.exceptions import GoogleAPIError
 
 from src.backup_service import (
     gerar_excel_backup_mensal,
     gerar_json_backup_completo,
 )
+from src.firebase_service import obter_diagnostico_workspace
 from src.utils import cabecalho_aba
 from src.weekly_summary import gerar_resumo_semanal_json
+
+
+def _registrar_backup_baixado():
+    st.session_state["ultimo_backup_baixado_em"] = datetime.now(
+        timezone.utc
+    ).isoformat()
+
+
+def _idade_ultimo_backup():
+    registrado_em = st.session_state.get("ultimo_backup_baixado_em")
+    if not isinstance(registrado_em, str):
+        return "Nenhum download registrado nesta sessão"
+    try:
+        instante = datetime.fromisoformat(registrado_em)
+    except ValueError:
+        return "Data do último download inválida"
+    if instante.tzinfo is None:
+        instante = instante.replace(tzinfo=timezone.utc)
+    segundos = max(
+        0,
+        int((datetime.now(timezone.utc) - instante).total_seconds()),
+    )
+    if segundos < 60:
+        return f"{segundos} s"
+    if segundos < 3600:
+        return f"{segundos // 60} min"
+    if segundos < 86400:
+        return f"{segundos // 3600} h"
+    return f"{segundos // 86400} dias"
 
 
 def render_backup():
@@ -25,6 +56,42 @@ def render_backup():
     )
 
     try:
+        diagnostico = obter_diagnostico_workspace()
+    except (GoogleAPIError, PermissionError, TypeError, ValueError) as erro:
+        st.warning(f"Não foi possível carregar o diagnóstico Firestore: {erro}")
+    else:
+        maior_chunk = diagnostico["largest_chunk_bytes"]
+        total_workspace = diagnostico["total_bytes"]
+        st.subheader("Integridade e atividade do workspace")
+        col_chunks, col_maior, col_total, col_backup = st.columns(4)
+        col_chunks.metric("Chunks ativos", diagnostico["chunk_count"])
+        col_maior.metric(
+            "Maior chunk / limite",
+            f"{maior_chunk / 1024:.1f} / 1024 KiB",
+            help="Estimativa do documento de chunk, comparada ao limite de 1 MiB.",
+        )
+        col_total.metric(
+            "Workspace estimado",
+            f"{total_workspace / 1024:.1f} KiB",
+        )
+        col_backup.metric(
+            "Idade do último backup",
+            _idade_ultimo_backup(),
+        )
+        with st.expander("Detalhes técnicos da sessão", expanded=False):
+            st.caption(
+                "O tamanho é uma estimativa dos documentos ativos. A idade do "
+                "backup reflete downloads registrados somente nesta sessão."
+            )
+            st.caption(
+                "Chamadas nesta sessão — "
+                f"carregar_dados: "
+                f"{st.session_state.get('_firebase_calls:carregar_dados', 0)} · "
+                f"salvar_dados: "
+                f"{st.session_state.get('_firebase_calls:salvar_dados', 0)}"
+            )
+
+    try:
         excel = gerar_excel_backup_mensal(st.session_state.dados, mes_ref)
         json_completo = gerar_json_backup_completo(st.session_state.dados)
     except (TypeError, ValueError, KeyError) as erro:
@@ -38,6 +105,8 @@ def render_backup():
         file_name=f"Backup_Controle_Custos_{mes_ref}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"backup_excel_{mes_ref}",
+        on_click=_registrar_backup_baixado,
+        width="stretch",
     )
     col_json.download_button(
         "⬇️ Baixar JSON completo",
@@ -45,6 +114,8 @@ def render_backup():
         file_name=f"Backup_Completo_Firestore_{mes_ref}.json",
         mime="application/json",
         key=f"backup_json_{mes_ref}",
+        on_click=_registrar_backup_baixado,
+        width="stretch",
     )
 
     st.divider()
@@ -70,4 +141,6 @@ def render_backup():
             ),
             mime="application/json",
             key="download_resumo_semanal_json",
+            on_click=_registrar_backup_baixado,
+            width="stretch",
         )

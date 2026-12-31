@@ -1,14 +1,16 @@
 import base64
+from copy import deepcopy
 import json
 import logging
 import os
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 import firebase_admin
 import requests
 import streamlit as st
 from firebase_admin import credentials, firestore
+from google.api_core.exceptions import GoogleAPIError
 
 from crypto_utils import criptografar_dados, descriptografar_dados
 from src.config import CATEGORIAS_PADRAO
@@ -49,6 +51,26 @@ class ConflitoVersaoWorkspace(Exception):
 
 def _chave_versao_workspace(workspace_id):
     return f"_workspace_version:{workspace_id}"
+
+
+def _registrar_chamada_workspace(operacao):
+    chave = f"_firebase_calls:{operacao}"
+    st.session_state[chave] = st.session_state.get(chave, 0) + 1
+
+
+def _guardar_dados_pendentes(dados, workspace_id, conflito=False):
+    pendente_atual = st.session_state.get("_workspace_pending")
+    conflito_atual = (
+        pendente_atual.get("conflict", False)
+        if isinstance(pendente_atual, dict)
+        and pendente_atual.get("workspace_id") == workspace_id
+        else False
+    )
+    st.session_state["_workspace_pending"] = {
+        "workspace_id": workspace_id,
+        "data": deepcopy(dados),
+        "conflict": conflito or conflito_atual,
+    }
 
 
 def _versao_documento_workspace(documento):
@@ -218,7 +240,7 @@ def _confirmar_snapshot_ativo(referencia_workspace, snapshot_id):
     if documento.get("_snapshot_id") == snapshot_id:
         return documento
     _excluir_snapshot(referencia_workspace, snapshot_id)
-    return None
+    return {}
 
 
 def autenticar_usuario(email, senha, operacao):
@@ -427,6 +449,7 @@ def avisos_dados_legados(dados):
 
 
 def carregar_dados(user_uid=None):
+    _registrar_chamada_workspace("carregar_dados")
     if user_uid is None:
         usuario = st.session_state.get("user", {})
         user_uid = usuario.get("uid") if isinstance(usuario, dict) else None
@@ -451,6 +474,8 @@ def carregar_dados(user_uid=None):
             dados_raw.pop("_storage_format", None)
             dados_raw.pop("_snapshot_id", None)
             snapshot_counts = dados_raw.pop("_snapshot_counts", None)
+            dados_raw.pop("updated_at", None)
+            dados_raw.pop("updated_by_uid", None)
         else:
             snapshot_counts = None
         dados = descriptografar_dados(dados_raw)
@@ -588,20 +613,34 @@ def carregar_dados(user_uid=None):
     st.session_state[_chave_versao_workspace(workspace_id)] = versao
     return dados
 
-def salvar_dados(dados):
+def salvar_dados(dados, *, sobrescrever_conflito=False):
+    _registrar_chamada_workspace("salvar_dados")
     workspace_id = st.session_state["workspace_id"]
     chave_versao = _chave_versao_workspace(workspace_id)
     versao_esperada = st.session_state.get(chave_versao)
+    referencia = db.collection("workspaces").document(workspace_id)
+    if sobrescrever_conflito:
+        try:
+            documento_remoto = referencia.get().to_dict() or {}
+            versao_esperada = _versao_documento_workspace(documento_remoto)
+        except (GoogleAPIError, TypeError, ValueError) as erro:
+            _guardar_dados_pendentes(dados, workspace_id, conflito=True)
+            st.error(
+                f"Não foi possível confirmar a revisão remota para sobrescrever: "
+                f"{erro}"
+            )
+            return False
     if versao_esperada is None:
+        _guardar_dados_pendentes(dados, workspace_id)
         st.error(
             "Não foi possível confirmar a versão dos dados. "
             "Recarregue o workspace antes de salvar."
         )
         return False
 
-    referencia = db.collection("workspaces").document(workspace_id)
     snapshot_anterior = None
     snapshot_id = str(uuid.uuid4())
+    manifesto_tentado = False
     try:
         metadados, documentos_chunks = _preparar_snapshot(dados)
         snapshot_atual = {
@@ -628,6 +667,12 @@ def salvar_dados(dados):
                 raise ConflitoVersaoWorkspace
             nova_versao = versao_atual + 1
             snapshot_atual["_version"] = nova_versao
+            snapshot_atual["updated_at"] = datetime.now(
+                timezone.utc
+            ).isoformat()
+            usuario = st.session_state.get("user", {})
+            uid = usuario.get("uid") if isinstance(usuario, dict) else None
+            snapshot_atual["updated_by_uid"] = uid
             nonlocal snapshot_anterior
             snapshot_anterior = documento.get("_snapshot_id")
             transaction.set(
@@ -636,29 +681,95 @@ def salvar_dados(dados):
             )
             return nova_versao
 
+        manifesto_tentado = True
         nova_versao = salvar_com_versao(db.transaction())
         st.session_state[chave_versao] = nova_versao
+        st.session_state.pop("_workspace_conflict", None)
         _excluir_snapshot(referencia, snapshot_anterior)
+        pendente = st.session_state.get("_workspace_pending")
+        if (
+            isinstance(pendente, dict)
+            and pendente.get("workspace_id") == workspace_id
+            and pendente.get("data") == dados
+        ):
+            st.session_state.pop("_workspace_pending", None)
         return True
     except ConflitoVersaoWorkspace:
         _excluir_snapshot(referencia, snapshot_id)
+        st.session_state["_workspace_conflict"] = True
+        _guardar_dados_pendentes(dados, workspace_id, conflito=True)
         st.error(
-            "Este workspace foi alterado em outra sessão. "
-            "Recarregue os dados do Firebase antes de tentar salvar novamente."
+            "Conflito de revisão: este workspace avançou desde o carregamento. "
+            "Revise os dados remotos antes de tentar novamente."
         )
         return False
     except Exception as e:
-        snapshot_confirmado = _confirmar_snapshot_ativo(
-            referencia, snapshot_id
-        )
+        if manifesto_tentado:
+            snapshot_confirmado = _confirmar_snapshot_ativo(
+                referencia, snapshot_id
+            )
+        else:
+            _excluir_snapshot(referencia, snapshot_id)
+            snapshot_confirmado = {}
         if snapshot_confirmado is not None:
-            st.session_state[chave_versao] = _versao_documento_workspace(
-                snapshot_confirmado
-            )
-            _excluir_snapshot(referencia, snapshot_anterior)
-            st.warning(
-                "O Firestore confirmou a gravação após uma resposta inesperada."
-            )
-            return True
+            if snapshot_confirmado:
+                st.session_state[chave_versao] = _versao_documento_workspace(
+                    snapshot_confirmado
+                )
+                st.session_state.pop("_workspace_conflict", None)
+                _excluir_snapshot(referencia, snapshot_anterior)
+                st.warning(
+                    "O Firestore confirmou a gravação após uma resposta inesperada."
+                )
+                pendente = st.session_state.get("_workspace_pending")
+                if (
+                    isinstance(pendente, dict)
+                    and pendente.get("workspace_id") == workspace_id
+                    and pendente.get("data") == dados
+                ):
+                    st.session_state.pop("_workspace_pending", None)
+                return True
+        _guardar_dados_pendentes(dados, workspace_id)
         st.error(f"Erro ao salvar no Firestore: {e}")
         return False
+
+
+def obter_diagnostico_workspace():
+    usuario = st.session_state.get("user", {})
+    user_uid = usuario.get("uid") if isinstance(usuario, dict) else None
+    workspace_id = st.session_state["workspace_id"]
+    validar_acesso_workspace(user_uid, workspace_id)
+    referencia = db.collection("workspaces").document(workspace_id)
+    snapshot = referencia.get()
+    documento = snapshot.to_dict() if snapshot.exists else None
+    if not documento:
+        return {
+            "chunk_count": 0,
+            "largest_chunk_bytes": 0,
+            "total_bytes": 0,
+            "updated_at": None,
+            "snapshot_counts": {},
+        }
+
+    tamanho_total = _tamanho_aproximado_documento(documento)
+    maior_chunk = 0
+    contagem_chunks = 0
+    snapshot_id = documento.get("_snapshot_id")
+    if isinstance(snapshot_id, str) and snapshot_id:
+        snapshot_ref = referencia.collection("_snapshots").document(snapshot_id)
+        for campo in _WORKSPACE_SPLIT_FIELDS:
+            for chunk_snapshot in snapshot_ref.collection(campo).stream():
+                tamanho_chunk = _tamanho_aproximado_documento(
+                    chunk_snapshot.to_dict() or {}
+                )
+                maior_chunk = max(maior_chunk, tamanho_chunk)
+                tamanho_total += tamanho_chunk
+                contagem_chunks += 1
+
+    return {
+        "chunk_count": contagem_chunks,
+        "largest_chunk_bytes": maior_chunk,
+        "total_bytes": tamanho_total,
+        "updated_at": documento.get("updated_at"),
+        "snapshot_counts": documento.get("_snapshot_counts", {}),
+    }

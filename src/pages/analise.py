@@ -305,7 +305,7 @@ def render_acerto():
             tabela_resumo = pd.DataFrame(linhas_resumo)
             selecao = st.dataframe(
                 tabela_resumo,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 on_select="rerun",
                 selection_mode="single-row",
@@ -329,7 +329,7 @@ def render_acerto():
                     "forma_pagamento": "Forma de Pagamento",
                     "classificacao": "Classificação",
                 })
-                st.dataframe(detalhes, use_container_width=True, hide_index=True)
+                st.dataframe(detalhes, width="stretch", hide_index=True)
         else:
             st.info("Sem despesas no período.")
 
@@ -514,7 +514,7 @@ def render_acertos_pendentes():
              "Data pagamento": a.get("data_pagamento", "—")}
             for a in pagos_ordenados
         ])
-        st.dataframe(hist, use_container_width=True, hide_index=True)
+        st.dataframe(hist, width="stretch", hide_index=True)
         acertos_por_id = {acerto["id"]: acerto for acerto in pagos_ordenados}
         acerto_id_selecionado = st.selectbox(
             "Selecionar transferência",
@@ -809,7 +809,7 @@ def render_relatorios():
 
     st.divider()
     st.subheader("💼 Renda x Despesa x Economia por pessoa")
-    st.caption("Usa a renda cadastrada na aba 💰 Renda.")
+    st.caption("Usa a renda cadastrada na aba 💼 Renda Mensal.")
 
     if periodo == "Mês específico" and mes_especifico:
         renda_p1 = get_renda(dados, mes_especifico, p1)
@@ -844,7 +844,10 @@ def render_relatorios():
             st.metric("Economia líquida", fmt_moeda(eco),
                       delta=f"{(eco/renda_p2*100):.1f}%" if renda_p2 > 0 else None)
     else:
-        st.info("Cadastre a renda mensal na aba 💰 Renda para ver a economia líquida.")
+        st.info(
+            "Cadastre a renda mensal na aba 💼 Renda Mensal para ver "
+            "a economia líquida."
+        )
 
     st.divider()
     st.subheader("👥 Gastos por pessoa")
@@ -875,7 +878,7 @@ def render_relatorios():
                 customdata=agg_pessoa["valor"].map(_moeda_grafico),
             )
             _estilo_grafico(fig)
-            st.plotly_chart(fig, use_container_width=True, key="rel_pie_pessoa")
+            st.plotly_chart(fig, width="stretch", key="rel_pie_pessoa")
         with col_p2:
             agg_cat_pessoa = df_desp_pessoa.groupby(["categoria", "pessoa"])["valor"].sum().reset_index()
             ordem_categorias = (
@@ -896,7 +899,7 @@ def render_relatorios():
                 )
             fig.update_xaxes(categoryorder="array", categoryarray=ordem_categorias)
             _estilo_grafico(fig)
-            st.plotly_chart(fig, use_container_width=True, key="rel_bar_cat_pessoa")
+            st.plotly_chart(fig, width="stretch", key="rel_bar_cat_pessoa")
     else:
         st.info("Sem despesas no período.")
 
@@ -921,7 +924,7 @@ def render_relatorios():
                 ),
             )
             _estilo_grafico(fig)
-            st.plotly_chart(fig, use_container_width=True, key="rel_pie_class")
+            st.plotly_chart(fig, width="stretch", key="rel_pie_class")
         with col_e2:
             df_cat_class = df_desp_class.groupby(["categoria", "classificacao"])["valor"].sum().reset_index()
             ordem_categorias = (
@@ -941,7 +944,7 @@ def render_relatorios():
                     "%{x}<extra></extra>"
                 )
             _estilo_grafico(fig)
-            st.plotly_chart(fig, use_container_width=True, key="rel_bar_class")
+            st.plotly_chart(fig, width="stretch", key="rel_bar_class")
 
     st.divider()
     st.subheader("📅 Evolução mensal por pessoa")
@@ -964,7 +967,7 @@ def render_relatorios():
         fig.update_layout(barmode="group")
         fig.update_xaxes(categoryorder="array", categoryarray=sorted(agg_mes_pessoa["mes"].unique()))
         _estilo_grafico(fig)
-        st.plotly_chart(fig, use_container_width=True, key="rel_bar_evol_pessoa")
+        st.plotly_chart(fig, width="stretch", key="rel_bar_evol_pessoa")
 
     st.divider()
     col1, col2 = st.columns(2)
@@ -987,7 +990,7 @@ def render_relatorios():
                 ),
             )
             _estilo_grafico(fig)
-            st.plotly_chart(fig, use_container_width=True, key="rel_pie_cat")
+            st.plotly_chart(fig, width="stretch", key="rel_pie_cat")
     with col2:
         st.subheader("Renda vs Despesas por mês")
 
@@ -1031,7 +1034,7 @@ def render_relatorios():
             fig.update_layout(legend_title_text="")
             fig.update_xaxes(categoryorder="array", categoryarray=sorted(agrup["mes"].unique()))
             _estilo_grafico(fig)
-            st.plotly_chart(fig, use_container_width=True, key="rel_bar_renda_desp")
+            st.plotly_chart(fig, width="stretch", key="rel_bar_renda_desp")
 
     st.divider()
     st.subheader("Evolução de gastos vs meta mensal (Últimos 12 meses + Próximo mês)")
@@ -1163,7 +1166,7 @@ def render_relatorios():
     )
     if not mostrar_valores:
         fig.update_yaxes(showticklabels=False, title_text="")
-    st.plotly_chart(fig, use_container_width=True, key="rel_bar_acumulado")
+    st.plotly_chart(fig, width="stretch", key="rel_bar_acumulado")
 
     st.divider()
     periodos_balanco = [
@@ -1336,5 +1339,5 @@ def render_relatorios():
         fig.update_yaxes(showticklabels=False, title_text="")
     _estilo_grafico(fig, margem=dict(t=55, b=75, l=35, r=20))
     st.plotly_chart(
-        fig, use_container_width=True, key="rel_bar_balanco_parcelas"
+        fig, width="stretch", key="rel_bar_balanco_parcelas"
     )

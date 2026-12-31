@@ -211,7 +211,7 @@ def render_contratos():
                 with col_renovar:
                     with st.popover(
                         "🔄 Renovar",
-                        use_container_width=True,
+                        width="stretch",
                     ):
                         with st.form(key=f"form_renovar_{contrato['id']}"):
                             periodo_renovacao = st.selectbox(
@@ -473,105 +473,6 @@ def render_orcamentos():
         else "R$ 0,00/dia"
     )
 
-    st.markdown(
-        """
-        <style>
-        .orcamento-resumo {
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 12px;
-            box-sizing: border-box;
-            min-width: 0;
-            overflow: hidden;
-            padding: 12px 14px;
-            height: 100%;
-        }
-        .orcamento-resumo-label {
-            color: #94a3b8;
-            font-size: 0.78rem;
-            margin-bottom: 6px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-        .orcamento-resumo-valor {
-            color: #f8fafc;
-            font-size: 1.05rem;
-            font-weight: 700;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-        .orcamento-resumo-alerta {
-            background: #2a1820;
-            border-color: #ef444488;
-        }
-        .orcamento-resumo-valor--negativo {
-            color: #f87171;
-        }
-        .orcamento-card {
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 12px;
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-            height: 100%;
-            justify-content: space-between;
-            min-height: 190px;
-            padding: 14px 16px;
-            width: 100%;
-        }
-        .orcamento-card-titulo {
-            align-items: center;
-            color: #f8fafc;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-            justify-content: space-between;
-            font-size: 1rem;
-            font-weight: 700;
-            margin-bottom: 10px;
-        }
-        .orcamento-card-status {
-            border-radius: 999px;
-            font-size: 0.74rem;
-            font-weight: 650;
-            line-height: 1.35;
-            padding: 3px 10px;
-            white-space: nowrap;
-        }
-        .orcamento-card-detalhes {
-            color: #cbd5e1;
-            display: flex;
-            flex-wrap: wrap;
-            gap: 6px 18px;
-            font-size: 0.85rem;
-            margin-bottom: 10px;
-        }
-        .orcamento-card-detalhes strong {
-            color: #f8fafc;
-        }
-        .orcamento-card-percentual {
-            color: #f8fafc;
-            font-size: 1rem;
-            font-weight: 750;
-        }
-        .orcamento-barra-fundo {
-            background: #334155;
-            border-radius: 999px;
-            height: 10px;
-            overflow: hidden;
-            width: 100%;
-        }
-        .orcamento-barra {
-            border-radius: 999px;
-            height: 100%;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
     st.markdown("#### 🎯 Meta total de despesa")
     percentual_global = gasto_total / meta_total * 100 if meta_total > 0 else None
     texto_percentual_global = (
@@ -655,15 +556,15 @@ def render_orcamentos():
             gasto = gastos_categoria[cat]
             pct = gasto / valor_atual
             restante = valor_atual - gasto
-            cor_barra = (
-                "#10b981" if pct <= 0.8
-                else "#f59e0b" if pct <= 1.0
-                else "#ef4444"
+            classe_status = (
+                "success" if pct <= 0.8
+                else "warning" if pct <= 1.0
+                else "danger"
             )
-            texto_status, cor_status = (
-                ("🟢 Na meta", "#10b981") if pct <= 0.8
-                else ("🟡 Atenção", "#f59e0b") if pct <= 1.0
-                else ("🔴 Estourado", "#ef4444")
+            texto_status = (
+                "🟢 Na meta" if pct <= 0.8
+                else "🟡 Atenção" if pct <= 1.0
+                else "🔴 Estourado"
             )
             texto_restante = (
                 f"Sobrou {fmt_moeda(restante)}"
@@ -680,9 +581,8 @@ def render_orcamentos():
                     f'<div class="orcamento-card">'
                     f'<div class="orcamento-card-titulo">'
                     f'<span>{icone} {categoria_html}</span>'
-                    f'<span class="orcamento-card-status" style="color: {cor_status}; '
-                    f'background-color: {cor_status}22; '
-                    f'border: 1px solid {cor_status}66;">'
+                    f'<span class="orcamento-card-status '
+                    f'orcamento-card-status--{classe_status}">'
                     f'{html_escape(texto_status)}</span>'
                     "</div>"
                     f'<div class="orcamento-card-detalhes">'
@@ -693,8 +593,8 @@ def render_orcamentos():
                     f'<span>{html_escape(texto_restante)}</span>'
                     "</div>"
                     '<div class="orcamento-barra-fundo">'
-                    f'<div class="orcamento-barra" style="width: {largura_barra:.2f}%; '
-                    f'background-color: {cor_barra};"></div>'
+                    f'<div class="orcamento-barra orcamento-barra--{classe_status}" '
+                    f'style="width: {largura_barra:.2f}%;"></div>'
                     "</div>"
                     "</div>",
                     unsafe_allow_html=True,
@@ -847,7 +747,7 @@ def render_orcamentos():
                         ]
                     ),
                     hide_index=True,
-                    use_container_width=True,
+                    width="stretch",
                 )
                 opcoes_exclusao = [
                     (registro["mes_ref"], registro["categoria"])
@@ -936,7 +836,7 @@ def render_projecao():
     df_show[f"Dividido ({opcao_conjunta})"] = df_show[f"Dividido ({opcao_conjunta})"].apply(fmt_moeda)
     df_show["Total Geral"] = df_show["Total Geral"].apply(fmt_moeda)
 
-    st.dataframe(df_show, use_container_width=True, hide_index=True)
+    st.dataframe(df_show, width="stretch", hide_index=True)
 
     # Gráfico empilhado mostrando a distribuição exata de cada categoria
     fig = px.bar(
@@ -948,7 +848,7 @@ def render_projecao():
         labels={"value": "R$", "variable": "Origem do Gasto"}
     )
     fig.update_layout(yaxis_title="R$")
-    st.plotly_chart(fig, use_container_width=True, key="proj_bar")
+    st.plotly_chart(fig, width="stretch", key="proj_bar")
 
     st.metric("Total comprometido no período", fmt_moeda(df_proj["Total Geral"].sum()))
 
@@ -1126,7 +1026,9 @@ def render_financiamentos():
                         st.rerun()
 
             # Linha 2 de Atualizações
-            col_act3, col_act4 = st.columns([3, 1])
+            col_act3, col_act4 = st.columns(
+                [3, 1], vertical_alignment="bottom"
+            )
             with col_act3:
                 nova_amort = st.number_input(
                     "Amortização Extra Acumulada (R$)",
@@ -1143,8 +1045,6 @@ def render_financiamentos():
                         st.rerun()
 
             with col_act4:
-                st.write("")
-                st.write("")
                 if st.button("🗑️ Excluir", key=f"delf_{fid}", type="secondary", width="stretch"):
                     dados["financiamentos"] = [x for x in dados["financiamentos"] if x["id"] != fid]
                     if salvar_dados(dados):

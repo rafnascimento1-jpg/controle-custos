@@ -1,5 +1,6 @@
 import math
 import uuid
+from copy import deepcopy
 from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
@@ -528,7 +529,7 @@ def sincronizar_recorrencias(
         )
 
     recorrencias = dados.get("recorrencias", [])
-    lancamentos = dados.setdefault("lancamentos", [])
+    lancamentos = deepcopy(dados.setdefault("lancamentos", []))
     if not isinstance(recorrencias, list) or not isinstance(lancamentos, list):
         raise ValueError("As recorrências ou os lançamentos estão em formato inválido.")
 
